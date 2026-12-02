@@ -15,7 +15,7 @@ const CLIP_RESULT_LIMIT = 10;
 function resolveYtDlpPath() {
   const localBinary = [resolve('./bin/yt-dlp'), '/tmp/yt-dlp']
     .find((candidate) => existsSync(candidate));
-  return localBinary || process.env.YT_DLP_PATH || 'yt-dlp';
+  return localBinary || 'yt-dlp';
 }
 
 async function fetchYouTubeJson(endpoint, params, apiKey) {
