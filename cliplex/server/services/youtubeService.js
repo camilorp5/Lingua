@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
-import { Supadata } from '@supadata/js';
+import { execFile as execFileCallback } from 'node:child_process';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 
-const TRANSCRIPT_REQUEST_INTERVAL_MS = 1_000;
-const TRANSCRIPT_JOB_TIMEOUT_MS = 60_000;
-let lastTranscriptRequestTime = 0;
-let transcriptRequestQueue = Promise.resolve();
+const execFile = promisify(execFileCallback);
+const TRANSCRIPT_TIMEOUT_MS = 60_000;
 
 const SEARCH_RESULT_LIMIT = 50;
 const CLIP_RESULT_LIMIT = 10;
@@ -41,40 +43,78 @@ function createWordRegex(word) {
   return new RegExp(`(?<![\\p{L}\\p{N}_])${escapedWord}(?![\\p{L}\\p{N}_])`, 'iu');
 }
 
-function delay(milliseconds) {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+function parseVttTimestamp(value) {
+  return value.replace(',', '.').split(':').reduce(
+    (seconds, part) => (seconds * 60) + Number(part),
+    0
+  ) * 1000;
 }
 
-function scheduleTranscriptRequest(request) {
-  const operation = transcriptRequestQueue.then(async () => {
-    const waitMs = TRANSCRIPT_REQUEST_INTERVAL_MS - (Date.now() - lastTranscriptRequestTime);
-    if (waitMs > 0) await delay(waitMs);
-    lastTranscriptRequestTime = Date.now();
-    return request();
-  });
-  transcriptRequestQueue = operation.catch(() => {});
-  return operation;
-}
+function parseWebVtt(contents) {
+  const lines = contents.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const segments = [];
 
-async function requestTranscript(videoId, supadata) {
-  const result = await scheduleTranscriptRequest(
-    () => supadata.transcript({ url: `https://youtu.be/${videoId}` })
-  );
-  if (!('jobId' in result)) return result;
-
-  const deadline = Date.now() + TRANSCRIPT_JOB_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    await delay(TRANSCRIPT_REQUEST_INTERVAL_MS);
-    const jobResult = await scheduleTranscriptRequest(
-      () => supadata.transcript.getJobStatus(result.jobId)
+  for (let index = 0; index < lines.length; index += 1) {
+    const cue = lines[index].match(
+      /^((?:\d{2,}:)?\d{2}:\d{2}[.,]\d{3})\s+-->\s+((?:\d{2,}:)?\d{2}:\d{2}[.,]\d{3})/
     );
-    if (jobResult.status === 'completed') return jobResult.result;
-    if (jobResult.status === 'failed') {
-      throw new Error(jobResult.error?.message || `Supadata no pudo obtener la transcripción de ${videoId}.`);
+    if (!cue) continue;
+
+    const textLines = [];
+    while (index + 1 < lines.length && lines[index + 1].trim()) {
+      textLines.push(lines[index + 1]);
+      index += 1;
     }
+
+    const text = textLines.join(' ')
+      .replace(/<[^>]*>/g, '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+    const offset = parseVttTimestamp(cue[1]);
+    const end = parseVttTimestamp(cue[2]);
+    if (text && end >= offset) segments.push({ text, offset, duration: end - offset });
   }
 
-  throw new Error(`Supadata no completó la transcripción de ${videoId} a tiempo.`);
+  return segments;
+}
+
+async function requestTranscript(videoId, language) {
+  const directory = await mkdtemp(join(tmpdir(), 'cliplex-yt-dlp-'));
+  const outputTemplate = join(directory, '%(id)s.%(ext)s');
+
+  try {
+    await execFile(process.env.YT_DLP_PATH || 'yt-dlp', [
+      '--js-runtimes', 'node',
+      '--skip-download',
+      '--no-playlist',
+      '--no-warnings',
+      '--write-subs',
+      '--write-auto-subs',
+      '--sub-langs', `${language},${language}.*`,
+      '--sub-format', 'vtt',
+      '--output', outputTemplate,
+      `https://www.youtube.com/watch?v=${videoId}`
+    ], { timeout: TRANSCRIPT_TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024 });
+
+    const subtitleFile = (await readdir(directory))
+      .filter((file) => file.endsWith('.vtt'))
+      .sort()[0];
+    const transcript = subtitleFile
+      ? normalizeTranscriptSegments(parseWebVtt(await readFile(join(directory, subtitleFile), 'utf8')))
+      : null;
+    if (!transcript) throw new Error(`yt-dlp no encontró subtítulos en ${language} para ${videoId}.`);
+    return transcript;
+  } catch (error) {
+    const detail = error.stderr?.toString().trim() || error.message;
+    throw new Error(`yt-dlp no pudo obtener la transcripción de ${videoId}: ${detail}`, { cause: error });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 function normalizeTranscriptSegments(value) {
@@ -199,20 +239,108 @@ async function getCachedTranscript(config, videoId) {
   };
 }
 
-async function cacheTranscript(config, videoId, transcript, matches) {
+async function cacheTranscript(config, videoId, transcript, matches, metadata = {}) {
   await qdrantRequest(config, '/points?wait=true', {
     method: 'PUT',
     body: {
       points: [{
         id: getTranscriptPointId(videoId),
         vector: [1],
-        payload: { videoId, transcript, matches }
+        payload: { videoId, transcript, matches, ...metadata }
       }]
     }
   });
 }
 
-export async function findClipsForWord(word, lang = 'en') {
+function createCachedClip(payload, word, transcript, storedMatch) {
+  const regex = createWordRegex(word);
+  const matchIndex = transcript.findIndex((line) => regex.test(line.text));
+  if (!storedMatch && matchIndex === -1) return null;
+
+  const segment = matchIndex === -1 ? null : transcript[matchIndex];
+  const startSec = Number.isFinite(storedMatch?.startSec)
+    ? storedMatch.startSec
+    : Math.max(0, Math.floor(segment.offset / 1000) - 1);
+  const endSec = Number.isFinite(storedMatch?.endSec)
+    ? storedMatch.endSec
+    : Math.ceil((segment.offset + segment.duration) / 1000) + 2;
+  const targetSentence = storedMatch?.targetSentence || [
+    transcript[matchIndex - 1]?.text,
+    segment?.text,
+    transcript[matchIndex + 1]?.text
+  ].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  const videoId = payload.videoId;
+  const channelTitle = payload.channelTitle;
+
+  return {
+    id: `${videoId}_${startSec}`,
+    videoId,
+    creator: channelTitle
+      ? `@${channelTitle.replace(/\s+/g, '_').toLowerCase()}`
+      : '@youtube',
+    title: payload.title || `Video de YouTube ${videoId}`,
+    startSec,
+    endSec,
+    targetSentence
+  };
+}
+
+async function findCachedClipsForWord(word, lang) {
+  const config = getQdrantConfig();
+  await ensureQdrantCollection(config);
+  const clips = new Map();
+  let offset;
+
+  do {
+    const data = await qdrantRequest(config, '/points/scroll', {
+      method: 'POST',
+      body: {
+        limit: 100,
+        with_payload: true,
+        with_vector: false,
+        ...(offset === undefined ? {} : { offset })
+      }
+    });
+
+    for (const point of data?.result?.points || []) {
+      const payload = point.payload || {};
+      if (typeof payload.videoId !== 'string') continue;
+      const transcript = normalizeTranscriptSegments(payload.transcript);
+      if (!transcript) continue;
+
+      const matches = Array.isArray(payload.matches) ? payload.matches : [];
+      const storedMatch = matches.find((match) => (
+        match.word?.toLocaleLowerCase() === word.toLocaleLowerCase()
+        && isLanguageMatch(match.language, lang)
+      ));
+      const hasKnownLanguage = typeof payload.language === 'string'
+        || matches.some((match) => typeof match.language === 'string');
+      const hasLanguage = isLanguageMatch(payload.language, lang)
+        || matches.some((match) => isLanguageMatch(match.language, lang))
+        || !hasKnownLanguage;
+      if (!storedMatch && !hasLanguage) continue;
+
+      const clip = createCachedClip(payload, word, transcript, storedMatch);
+      if (clip) clips.set(`${clip.videoId}:${clip.startSec}`, clip);
+      if (clips.size >= CLIP_RESULT_LIMIT) break;
+    }
+
+    offset = data?.result?.next_page_offset;
+  } while (offset !== undefined && offset !== null && clips.size < CLIP_RESULT_LIMIT);
+
+  return [...clips.values()];
+}
+
+async function getCachedFallback(word, lang) {
+  try {
+    return await findCachedClipsForWord(word, lang);
+  } catch (error) {
+    console.warn(`[Transcript cache] No se pudo buscar respaldo para "${word}": ${error.message}`);
+    return [];
+  }
+}
+
+async function findLiveClipsForWord(word, lang = 'en') {
   const apiKey = process.env.YOUTUBE_API_KEY;
   if (!apiKey) {
     const error = new Error('Falta YOUTUBE_API_KEY en cliplex/.env.');
@@ -289,8 +417,6 @@ export async function findClipsForWord(word, lang = 'en') {
       console.warn(`[Transcript cache] Qdrant no disponible: ${error.message}`);
     }
   }
-  let supadata = null;
-
   for (const { videoId, snippet } of eligibleCandidates) {
     if (matchedClips.length >= CLIP_RESULT_LIMIT) break;
 
@@ -312,18 +438,14 @@ export async function findClipsForWord(word, lang = 'en') {
         console.info(`[Transcript cache] HIT ${videoId}`);
       } else {
         console.info(`[Transcript cache] MISS ${videoId}${qdrantAvailable ? '' : ' (Qdrant no disponible)'}`);
-        const transcriptApiKey = process.env.SUPADATA_API_KEY;
-        if (!transcriptApiKey) {
-          const error = new Error('Falta SUPADATA_API_KEY en la configuración del servidor.');
-          error.status = 503;
-          throw error;
-        }
-        supadata ||= new Supadata({ apiKey: transcriptApiKey });
-        const transcriptResult = await requestTranscript(videoId, supadata);
-        transcript = normalizeTranscriptSegments(transcriptResult);
+        transcript = await requestTranscript(videoId, lang);
         if (transcript && qdrantAvailable) {
           try {
-            await cacheTranscript(qdrantConfig, videoId, transcript, matches);
+            await cacheTranscript(qdrantConfig, videoId, transcript, matches, {
+              language: lang,
+              title: snippet.title,
+              channelTitle: snippet.channelTitle
+            });
             console.info(`[Transcript cache] SAVED ${videoId}`);
           } catch (error) {
             console.warn(`[Transcript cache] No se pudo guardar ${videoId}: ${error.message}`);
@@ -371,7 +493,11 @@ export async function findClipsForWord(word, lang = 'en') {
           match
         ];
         try {
-          await cacheTranscript(qdrantConfig, videoId, transcript, updatedMatches);
+          await cacheTranscript(qdrantConfig, videoId, transcript, updatedMatches, {
+            language: lang,
+            title: snippet.title,
+            channelTitle: snippet.channelTitle
+          });
           console.info(`[Transcript cache] Intervalo guardado ${videoId} (${match.word})`);
         } catch (error) {
           console.warn(`[Transcript cache] No se pudo guardar el intervalo de ${videoId}: ${error.message}`);
@@ -400,5 +526,22 @@ export async function findClipsForWord(word, lang = 'en') {
     throw error;
   }
 
+  if (transcriptFailures > 0) {
+    const cachedClips = await getCachedFallback(word, lang);
+    const combined = new Map(matchedClips.map((clip) => [`${clip.videoId}:${clip.startSec}`, clip]));
+    cachedClips.forEach((clip) => combined.set(`${clip.videoId}:${clip.startSec}`, clip));
+    return [...combined.values()].slice(0, CLIP_RESULT_LIMIT);
+  }
+
   return matchedClips;
+}
+
+export async function findClipsForWord(word, lang = 'en') {
+  try {
+    return await findLiveClipsForWord(word, lang);
+  } catch (error) {
+    const cachedClips = await getCachedFallback(word, lang);
+    if (cachedClips.length) return cachedClips;
+    throw error;
+  }
 }
