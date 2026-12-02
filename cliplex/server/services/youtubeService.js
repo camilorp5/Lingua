@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { execFile as execFileCallback } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFile = promisify(execFileCallback);
@@ -10,6 +11,12 @@ const TRANSCRIPT_TIMEOUT_MS = 60_000;
 
 const SEARCH_RESULT_LIMIT = 50;
 const CLIP_RESULT_LIMIT = 10;
+
+function resolveYtDlpPath() {
+  const localBinary = [resolve('./bin/yt-dlp'), '/tmp/yt-dlp']
+    .find((candidate) => existsSync(candidate));
+  return localBinary || process.env.YT_DLP_PATH || 'yt-dlp';
+}
 
 async function fetchYouTubeJson(endpoint, params, apiKey) {
   const searchParams = new URLSearchParams({ ...params, key: apiKey });
@@ -88,7 +95,7 @@ async function requestTranscript(videoId, language) {
   const outputTemplate = join(directory, '%(id)s.%(ext)s');
 
   try {
-    await execFile(process.env.YT_DLP_PATH || 'yt-dlp', [
+    await execFile(resolveYtDlpPath(), [
       '--js-runtimes', 'node',
       '--skip-download',
       '--no-playlist',
