@@ -53,7 +53,7 @@ function isLanguageMatch(language, expectedLanguage) {
 function getLanguageVariants(language) {
   const normalized = language.trim().replace(/_/g, '-');
   const base = normalized.split('-')[0].toLowerCase();
-  if (base === 'pt') return ['pt-BR', 'pt-PT', 'pt'];
+  if (base === 'pt') return ['pt', 'pt-BR', 'pt-PT'];
   return [...new Set([normalized, base])];
 }
 
@@ -65,9 +65,31 @@ function isNativeVideo(snippet, lang) {
     || declaredLanguages.some((language) => isLanguageMatch(language, lang));
 }
 
+function normalizeSearchText(value) {
+  return value.normalize('NFD').replace(/\p{Diacritic}/gu, '');
+}
+
+function normalizeWord(value) {
+  return normalizeSearchText(value).toLocaleLowerCase();
+}
+
+function areWordVariantsEquivalent(left, right) {
+  const normalizedLeft = normalizeWord(left);
+  const normalizedRight = normalizeWord(right);
+  return normalizedLeft === normalizedRight
+    || (normalizedLeft.endsWith('s') && normalizedLeft.slice(0, -1) === normalizedRight)
+    || (normalizedRight.endsWith('s') && normalizedRight.slice(0, -1) === normalizedLeft);
+}
+
 function createWordRegex(word) {
-  const escapedWord = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapedWord}(?![\\p{L}\\p{N}_])`, 'iu');
+  const normalized = normalizeWord(word);
+  const singular = normalized.endsWith('s') ? normalized.slice(0, -1) : normalized;
+  const escapedWord = singular.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapedWord}s?(?![\\p{L}\\p{N}_])`, 'u');
+}
+
+function transcriptContainsWord(text, regex) {
+  return regex.test(normalizeSearchText(text));
 }
 
 function shuffleClips(clips) {
@@ -422,7 +444,7 @@ async function cacheTranscript(config, videoId, transcript, matches, metadata = 
 
 function createCachedClip(payload, word, transcript, storedMatch) {
   const regex = createWordRegex(word);
-  const matchIndex = transcript.findIndex((line) => regex.test(line.text));
+  const matchIndex = transcript.findIndex((line) => transcriptContainsWord(line.text, regex));
   if (!storedMatch && matchIndex === -1) return null;
 
   const segment = matchIndex === -1 ? null : transcript[matchIndex];
@@ -484,7 +506,7 @@ async function findCachedClipsForWord(word, lang) {
 
       const matches = Array.isArray(payload.matches) ? payload.matches : [];
       const storedMatch = matches.find((match) => (
-        match.word?.toLocaleLowerCase() === word.toLocaleLowerCase()
+        areWordVariantsEquivalent(match.word || '', word)
         && isLanguageMatch(match.language, lang)
       ));
       const hasKnownLanguage = typeof payload.language === 'string'
@@ -734,7 +756,7 @@ async function findLiveClipsForWord(word, lang = 'en') {
       }
       if (!transcript) throw new Error(`No transcript is available for ${videoId}.`);
       transcriptSuccesses += 1;
-      const matchIndex = transcript.findIndex((line) => regex.test(line.text));
+      const matchIndex = transcript.findIndex((line) => transcriptContainsWord(line.text, regex));
       if (matchIndex === -1) {
         wordMismatchCount += 1;
         console.info(`[Clip] ${videoId}: descartado; la transcripción existe pero no contiene "${word}" como palabra completa.`);
