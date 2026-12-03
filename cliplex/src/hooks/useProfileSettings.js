@@ -20,8 +20,7 @@ function createDefaultProfile(settings = DEFAULT_SETTINGS) {
   return {
     id: 'default',
     name: 'Perfil 1',
-    settings: normalizeSettings(settings),
-    videoHistory: {}
+    settings: normalizeSettings(settings)
   };
 }
 
@@ -34,12 +33,7 @@ function readProfileState() {
         .map((profile) => ({
           id: profile.id,
           name: profile.name,
-          settings: normalizeSettings(profile.settings),
-          videoHistory: profile.videoHistory
-            && typeof profile.videoHistory === 'object'
-            && !Array.isArray(profile.videoHistory)
-            ? profile.videoHistory
-            : {}
+          settings: normalizeSettings(profile.settings)
         }));
       if (profiles.length) {
         return {
@@ -115,8 +109,7 @@ export default function useProfileSettings() {
     const profile = {
       id: createProfileId(),
       name: name.trim(),
-      settings: normalizeSettings(),
-      videoHistory: {}
+      settings: normalizeSettings()
     };
     setProfileState((current) => ({
       ...current,
@@ -133,68 +126,13 @@ export default function useProfileSettings() {
     ));
   }, []);
 
-  const registerVideos = useCallback((language, clips) => {
-    const firstSeenAt = new Date().toISOString();
-    setProfileState((current) => ({
-      ...current,
-      profiles: current.profiles.map((profile) => {
-        if (profile.id !== current.activeProfileId) return profile;
-        let changed = false;
-        const videoHistory = { ...profile.videoHistory };
-        clips.forEach((clip) => {
-          if (!clip?.videoId) return;
-          const key = `${language}:${clip.videoId}`;
-          if (!videoHistory[key]) {
-            videoHistory[key] = { status: 'unwatched', firstSeenAt };
-            changed = true;
-          }
-        });
-        return changed ? { ...profile, videoHistory } : profile;
-      })
-    }));
-  }, []);
-
-  const markVideoWatched = useCallback((language, videoId) => {
-    if (!videoId) return;
-    const watchedAt = new Date().toISOString();
-    setProfileState((current) => ({
-      ...current,
-      profiles: current.profiles.map((profile) => {
-        if (profile.id !== current.activeProfileId) return profile;
-        const key = `${language}:${videoId}`;
-        const previous = profile.videoHistory[key];
-        if (previous?.status === 'watched') return profile;
-        return {
-          ...profile,
-          videoHistory: {
-            ...profile.videoHistory,
-            [key]: {
-              status: 'watched',
-              firstSeenAt: previous?.firstSeenAt || watchedAt,
-              watchedAt
-            }
-          }
-        };
-      })
-    }));
-  }, []);
-
-  const isVideoWatched = useCallback((language, videoId) => (
-    activeProfile?.videoHistory[`${language}:${videoId}`]?.status === 'watched'
-  ), [activeProfile]);
-
   return {
     profiles: profileState.profiles,
     activeProfileId: activeProfile?.id,
     settings: activeProfile?.settings || DEFAULT_SETTINGS,
-    watchedVideoCount: Object.values(activeProfile?.videoHistory || {})
-      .filter((record) => record.status === 'watched').length,
     storageError,
     updateSettings,
     createProfile,
-    selectProfile,
-    registerVideos,
-    markVideoWatched,
-    isVideoWatched
+    selectProfile
   };
 }

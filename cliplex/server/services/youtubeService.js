@@ -5,12 +5,25 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { fetchTranscript as fetchTranscriptFromLibrary } from 'youtube-transcript';
 
 const execFile = promisify(execFileCallback);
 const TRANSCRIPT_TIMEOUT_MS = 60_000;
+const LIBRARY_TRANSCRIPT_TIMEOUT_MS = 10_000;
+const TRANSCRIPT_REQUEST_INTERVAL_MS = 1_200;
+const DEVELOPMENT_RATE_LIMIT_BASE_MS = 30_000;
+const DEVELOPMENT_RATE_LIMIT_MAX_MS = 60_000;
+const PRODUCTION_RATE_LIMIT_COOLDOWN_MS = 15 * 60 * 1000;
 
 const SEARCH_RESULT_LIMIT = 50;
 const CLIP_RESULT_LIMIT = 10;
+const YT_DLP_COOKIES_PATH = fileURLToPath(new URL('../cookies.txt', import.meta.url));
+let transcriptRequestQueue = Promise.resolve();
+let lastTranscriptRequestTime = 0;
+let transcriptCircuitOpenUntil = 0;
+let transcriptCircuitFailures = 0;
+const inFlightTranscripts = new Map();
 
 function resolveYtDlpPath() {
   const localBinary = [resolve('./bin/yt-dlp'), '/tmp/yt-dlp']
@@ -33,8 +46,15 @@ async function fetchYouTubeJson(endpoint, params, apiKey) {
 
 function isLanguageMatch(language, expectedLanguage) {
   if (typeof language !== 'string' || !language.trim()) return false;
-  const expectedBase = expectedLanguage.toLowerCase().split('-')[0];
-  return language.toLowerCase().split('-')[0] === expectedBase;
+  const normalize = (value) => value.toLowerCase().replace(/_/g, '-').split('-')[0];
+  return normalize(language) === normalize(expectedLanguage);
+}
+
+function getLanguageVariants(language) {
+  const normalized = language.trim().replace(/_/g, '-');
+  const base = normalized.split('-')[0].toLowerCase();
+  if (base === 'pt') return ['pt-BR', 'pt-PT', 'pt'];
+  return [...new Set([normalized, base])];
 }
 
 function isNativeVideo(snippet, lang) {
@@ -48,6 +68,15 @@ function isNativeVideo(snippet, lang) {
 function createWordRegex(word) {
   const escapedWord = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?<![\\p{L}\\p{N}_])${escapedWord}(?![\\p{L}\\p{N}_])`, 'iu');
+}
+
+function shuffleClips(clips) {
+  const shuffled = [...clips];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const randomIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[randomIndex]] = [shuffled[randomIndex], shuffled[index]];
+  }
+  return shuffled;
 }
 
 function parseVttTimestamp(value) {
@@ -90,19 +119,70 @@ function parseWebVtt(contents) {
   return segments;
 }
 
-async function requestTranscript(videoId, language) {
+function delay(milliseconds) {
+  return new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
+}
+
+function getCircuitOpenError() {
+  const remainingMs = transcriptCircuitOpenUntil - Date.now();
+  if (remainingMs <= 0) {
+    transcriptCircuitOpenUntil = 0;
+    return null;
+  }
+
+  const error = new Error(`YouTube está limitando temporalmente la obtención de subtítulos (HTTP 429). Vuelve a intentarlo en ${Math.ceil(remainingMs / 1000)} segundos.`);
+  error.status = 429;
+  error.retryAfterMs = remainingMs;
+  return error;
+}
+
+function getRateLimitCooldownMs() {
+  if (process.env.NODE_ENV === 'production') return PRODUCTION_RATE_LIMIT_COOLDOWN_MS;
+  const multiplier = 2 ** Math.max(0, transcriptCircuitFailures - 1);
+  return Math.min(DEVELOPMENT_RATE_LIMIT_BASE_MS * multiplier, DEVELOPMENT_RATE_LIMIT_MAX_MS);
+}
+
+function isRateLimitError(error) {
+  const details = [error?.message, error?.stderr, error?.stdout]
+    .filter(Boolean)
+    .join(' ');
+  return /\b429\b|too many requests|rate.?limit/i.test(details);
+}
+
+function scheduleTranscriptRequest(request) {
+  const operation = transcriptRequestQueue.then(async () => {
+    const circuitError = getCircuitOpenError();
+    if (circuitError) throw circuitError;
+
+    const waitMs = TRANSCRIPT_REQUEST_INTERVAL_MS - (Date.now() - lastTranscriptRequestTime);
+    if (waitMs > 0) await delay(waitMs);
+
+    const delayedCircuitError = getCircuitOpenError();
+    if (delayedCircuitError) throw delayedCircuitError;
+    lastTranscriptRequestTime = Date.now();
+    return request();
+  });
+  transcriptRequestQueue = operation.catch(() => {});
+  return operation;
+}
+
+async function downloadTranscript(videoId, language) {
   const directory = await mkdtemp(join(tmpdir(), 'cliplex-yt-dlp-'));
   const outputTemplate = join(directory, '%(id)s.%(ext)s');
+  const subtitleLanguages = [...new Set(
+    getLanguageVariants(language).flatMap((variant) => [variant, `${variant}.*`])
+  )].join(',');
 
   try {
     await execFile(resolveYtDlpPath(), [
       '--js-runtimes', 'node',
+      '--cookies', YT_DLP_COOKIES_PATH,
       '--skip-download',
       '--no-playlist',
       '--no-warnings',
       '--write-subs',
       '--write-auto-subs',
-      '--sub-langs', `${language},${language}.*`,
+      '--sub-langs', subtitleLanguages,
       '--sub-format', 'vtt',
       '--output', outputTemplate,
       `https://www.youtube.com/watch?v=${videoId}`
@@ -115,13 +195,75 @@ async function requestTranscript(videoId, language) {
       ? normalizeTranscriptSegments(parseWebVtt(await readFile(join(directory, subtitleFile), 'utf8')))
       : null;
     if (!transcript) throw new Error(`yt-dlp no encontró subtítulos en ${language} para ${videoId}.`);
+    transcriptCircuitFailures = 0;
+    console.info(`[yt-dlp] ${videoId}: transcripción recuperada en ${language} (${transcript.length} segmentos).`);
     return transcript;
   } catch (error) {
     const detail = error.stderr?.toString().trim() || error.message;
-    throw new Error(`yt-dlp no pudo obtener la transcripción de ${videoId}: ${detail}`, { cause: error });
+    const rateLimited = isRateLimitError(error);
+    if (rateLimited) {
+      transcriptCircuitFailures += 1;
+      const cooldownMs = getRateLimitCooldownMs();
+      transcriptCircuitOpenUntil = Date.now() + cooldownMs;
+      console.warn(`[yt-dlp] Circuit breaker abierto durante ${cooldownMs / 1000}s tras recibir un 429.`);
+    }
+    const wrappedError = new Error(
+      `yt-dlp no pudo obtener la transcripción de ${videoId}: ${detail}`,
+      { cause: error }
+    );
+    if (rateLimited) {
+      wrappedError.status = 429;
+      wrappedError.retryAfterMs = transcriptCircuitOpenUntil - Date.now();
+    }
+    throw wrappedError;
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+function requestTranscript(videoId, language) {
+  const key = `${language}:${videoId}`;
+  const existingRequest = inFlightTranscripts.get(key);
+  if (existingRequest) return existingRequest;
+
+  const request = (async () => {
+    const circuitError = getCircuitOpenError();
+    if (circuitError) throw circuitError;
+
+    try {
+      for (const variant of getLanguageVariants(language)) {
+        try {
+          const transcript = normalizeLibraryTranscript(
+            await fetchTranscriptFromLibrary(videoId, {
+              lang: variant,
+              fetch: (input, options) => fetch(input, {
+                ...options,
+                signal: AbortSignal.timeout(LIBRARY_TRANSCRIPT_TIMEOUT_MS)
+              })
+            })
+          );
+          if (transcript) {
+            transcriptCircuitFailures = 0;
+            console.info(`[youtube-transcript] ${videoId}: subtítulos disponibles en ${variant} (${transcript.length} segmentos).`);
+            return transcript;
+          }
+          console.info(`[youtube-transcript] ${videoId}: sin segmentos en ${variant}; pruebo la siguiente variante.`);
+        } catch (error) {
+          console.info(`[youtube-transcript] ${videoId}: ${variant} no disponible (${error.message}).`);
+        }
+      }
+      console.warn(`[youtube-transcript] ${videoId}: ninguna variante de ${language} devolvió subtítulos; paso a yt-dlp.`);
+    } catch (error) {
+      console.warn(`[youtube-transcript] ${videoId}: fallo inesperado; paso a yt-dlp: ${error.message}`);
+    }
+
+    return scheduleTranscriptRequest(() => downloadTranscript(videoId, language));
+  })();
+  const trackedRequest = request.finally(() => {
+    if (inFlightTranscripts.get(key) === trackedRequest) inFlightTranscripts.delete(key);
+  });
+  inFlightTranscripts.set(key, trackedRequest);
+  return trackedRequest;
 }
 
 function normalizeTranscriptSegments(value) {
@@ -155,6 +297,24 @@ function normalizeTranscriptSegments(value) {
   return normalized.every(Boolean) ? normalized : null;
 }
 
+function normalizeLibraryTranscript(value) {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const durations = value
+    .map((segment) => segment?.duration)
+    .filter((duration) => Number.isFinite(duration) && duration > 0)
+    .sort((left, right) => left - right);
+  if (durations.length === 0) return null;
+
+  // youtube-transcript returns seconds for classic XML and milliseconds for srv3.
+  const medianDuration = durations[Math.floor(durations.length / 2)];
+  const multiplier = medianDuration < 100 ? 1000 : 1;
+  return normalizeTranscriptSegments(value.map((segment) => ({
+    text: segment.text,
+    offset: segment.offset * multiplier,
+    duration: segment.duration * multiplier
+  })));
+}
+
 function getQdrantConfig() {
   const url = process.env.QDRANT_URL;
   if (!url) {
@@ -169,6 +329,7 @@ function getQdrantConfig() {
     collection: process.env.QDRANT_COLLECTION || 'youtube-transcripts'
   };
 }
+        transcriptCircuitFailures = 0;
 
 async function qdrantRequest(config, path, { method = 'GET', body, allowNotFound = false, allowConflict = false } = {}) {
   const response = await fetch(
@@ -313,7 +474,10 @@ async function findCachedClipsForWord(word, lang) {
       const payload = point.payload || {};
       if (typeof payload.videoId !== 'string') continue;
       const transcript = normalizeTranscriptSegments(payload.transcript);
-      if (!transcript) continue;
+      if (!transcript) {
+        console.info(`[Transcript cache] ${payload.videoId}: descartada; no hay segmentos válidos para "${word}".`);
+        continue;
+      }
 
       const matches = Array.isArray(payload.matches) ? payload.matches : [];
       const storedMatch = matches.find((match) => (
@@ -325,17 +489,25 @@ async function findCachedClipsForWord(word, lang) {
       const hasLanguage = isLanguageMatch(payload.language, lang)
         || matches.some((match) => isLanguageMatch(match.language, lang))
         || !hasKnownLanguage;
-      if (!storedMatch && !hasLanguage) continue;
+      if (!storedMatch && !hasLanguage) {
+        console.info(`[Transcript cache] ${payload.videoId}: descartada para "${word}"; idioma guardado incompatible con ${lang}.`);
+        continue;
+      }
 
       const clip = createCachedClip(payload, word, transcript, storedMatch);
-      if (clip) clips.set(`${clip.videoId}:${clip.startSec}`, clip);
+      if (clip) {
+        clips.set(`${clip.videoId}:${clip.startSec}`, clip);
+        console.info(`[Transcript cache] ${payload.videoId}: clip recuperado para "${word}" desde Qdrant.`);
+      } else {
+        console.info(`[Transcript cache] ${payload.videoId}: transcripción guardada sin coincidencia para "${word}".`);
+      }
       if (clips.size >= CLIP_RESULT_LIMIT) break;
     }
 
     offset = data?.result?.next_page_offset;
   } while (offset !== undefined && offset !== null && clips.size < CLIP_RESULT_LIMIT);
 
-  return [...clips.values()];
+  return shuffleClips([...clips.values()]);
 }
 
 async function getCachedFallback(word, lang) {
@@ -347,6 +519,59 @@ async function getCachedFallback(word, lang) {
   }
 }
 
+async function fetchVideoDetails(videoIds, apiKey) {
+  const details = new Map();
+  for (let index = 0; index < videoIds.length; index += 50) {
+    const batch = videoIds.slice(index, index + 50);
+    const data = await fetchYouTubeJson(
+      'https://www.googleapis.com/youtube/v3/videos',
+      {
+        part: 'snippet',
+        id: batch.join(','),
+        fields: 'items(id,snippet(defaultLanguage,defaultAudioLanguage))'
+      },
+      apiKey
+    );
+    (data.items || []).forEach((video) => details.set(video.id, video.snippet || {}));
+  }
+  return details;
+}
+
+function filterEligibleCandidates(candidates, videoDetails, lang, word, source) {
+  let languageMismatchCount = 0;
+  const eligible = [];
+
+  candidates.forEach((item) => {
+    const videoId = item.id?.videoId;
+    if (!videoId) {
+      console.info(`[YouTube API] ${source}: se descarta un resultado sin videoId para "${word}".`);
+      return;
+    }
+
+    const details = videoDetails.get(videoId) || {};
+    const snippet = {
+      ...item.snippet,
+      defaultLanguage: details.defaultLanguage || item.snippet.defaultLanguage,
+      defaultAudioLanguage: details.defaultAudioLanguage || item.snippet.defaultAudioLanguage
+    };
+    const declaredLanguages = [snippet.defaultLanguage, snippet.defaultAudioLanguage]
+      .filter(Boolean)
+      .join(', ') || 'desconocido';
+    console.info(`[YouTube API] ${videoId} (${snippet.title || 'sin título'}): idioma declarado ${declaredLanguages}; esperado ${lang}.`);
+
+    if (!isNativeVideo(snippet, lang)) {
+      languageMismatchCount += 1;
+      console.info(`[YouTube API] ${videoId}: descartado por no coincidir con ${lang}.`);
+      return;
+    }
+
+    console.info(`[YouTube API] ${videoId}: candidato aceptado para extraer subtítulos.`);
+    eligible.push({ videoId, snippet });
+  });
+
+  return { eligible, languageMismatchCount };
+}
+
 async function findLiveClipsForWord(word, lang = 'en') {
   const apiKey = process.env.YOUTUBE_API_KEY;
   if (!apiKey) {
@@ -355,65 +580,82 @@ async function findLiveClipsForWord(word, lang = 'en') {
     throw error;
   }
 
+  const relevanceLanguage = lang.trim().replace(/_/g, '-').split('-')[0];
   const searchData = await fetchYouTubeJson(
     'https://www.googleapis.com/youtube/v3/search',
     {
       part: 'snippet',
       type: 'video',
       videoCaption: 'closedCaption',
-      relevanceLanguage: lang,
+      relevanceLanguage,
       maxResults: String(SEARCH_RESULT_LIMIT),
       q: word
     },
     apiKey
   );
-  const candidates = Array.isArray(searchData.items) ? searchData.items : [];
-  console.log(`[YouTube API] Videos candidatos devueltos: ${candidates.length}`);
-  if (candidates.length === 0) {
-    const error = new Error(`YouTube no encontró videos para "${word}".`);
+  let candidates = Array.isArray(searchData.items) ? searchData.items : [];
+  const seenCandidateIds = new Set(candidates.map((item) => item.id?.videoId).filter(Boolean));
+  console.info(`[YouTube API] "${word}" (${relevanceLanguage}): búsqueda con captions devolvió ${candidates.length} candidatos.`);
+
+  const initialVideoDetails = await fetchVideoDetails([...seenCandidateIds], apiKey);
+  const initialFilter = filterEligibleCandidates(
+    candidates,
+    initialVideoDetails,
+    relevanceLanguage,
+    word,
+    'búsqueda con captions'
+  );
+  const eligibleCandidates = [...initialFilter.eligible];
+  let languageMismatchCount = initialFilter.languageMismatchCount;
+
+  if (eligibleCandidates.length < CLIP_RESULT_LIMIT) {
+    console.info(`[YouTube API] "${word}": solo ${eligibleCandidates.length} candidatos aptos; amplío pool sin filtro de captions para incluir videos con subtítulos automáticos.`);
+    const expandedSearch = await fetchYouTubeJson(
+      'https://www.googleapis.com/youtube/v3/search',
+      {
+        part: 'snippet',
+        type: 'video',
+        relevanceLanguage,
+        maxResults: String(SEARCH_RESULT_LIMIT),
+        q: word
+      },
+      apiKey
+    );
+    const expandedCandidates = (Array.isArray(expandedSearch.items) ? expandedSearch.items : [])
+      .filter((item) => item.id?.videoId && !seenCandidateIds.has(item.id.videoId));
+    expandedCandidates.forEach((item) => seenCandidateIds.add(item.id.videoId));
+    console.info(`[YouTube API] "${word}": búsqueda ampliada añadió ${expandedCandidates.length} candidatos nuevos.`);
+
+    if (expandedCandidates.length) {
+      candidates = [...candidates, ...expandedCandidates];
+      const expandedVideoDetails = await fetchVideoDetails(
+        expandedCandidates.map((item) => item.id.videoId),
+        apiKey
+      );
+      const expandedFilter = filterEligibleCandidates(
+        expandedCandidates,
+        expandedVideoDetails,
+        relevanceLanguage,
+        word,
+        'búsqueda ampliada'
+      );
+      eligibleCandidates.push(...expandedFilter.eligible);
+      languageMismatchCount += expandedFilter.languageMismatchCount;
+    }
+  }
+
+  console.info(`[YouTube API] "${word}": pool final de ${candidates.length}; ${eligibleCandidates.length} videos aptos tras filtrar idioma.`);
+  if (eligibleCandidates.length === 0) {
+    const error = new Error(`YouTube no encontró videos con subtítulos compatibles en ${relevanceLanguage} para "${word}".`);
     error.status = 404;
     throw error;
   }
 
-  const videoIds = candidates.map((item) => item.id?.videoId).filter(Boolean);
-  const videoData = await fetchYouTubeJson(
-    'https://www.googleapis.com/youtube/v3/videos',
-    {
-      part: 'snippet',
-      id: videoIds.join(','),
-      fields: 'items(id,snippet(defaultLanguage,defaultAudioLanguage))'
-    },
-    apiKey
-  );
-  const videoDetails = new Map(
-    (videoData.items || []).map((video) => [video.id, video.snippet || {}])
-  );
   const regex = createWordRegex(word);
   const matchedClips = [];
-  let languageMismatchCount = 0;
   let transcriptAttempts = 0;
   let transcriptFailures = 0;
   let transcriptSuccesses = 0;
-  const eligibleCandidates = [];
-
-  for (const item of candidates) {
-    const videoId = item.id?.videoId;
-    if (!videoId) continue;
-
-    const details = videoDetails.get(videoId) || {};
-    const snippet = {
-      ...item.snippet,
-      defaultLanguage: details.defaultLanguage || item.snippet.defaultLanguage,
-      defaultAudioLanguage: details.defaultAudioLanguage || item.snippet.defaultAudioLanguage
-    };
-    if (!isNativeVideo(snippet, lang)) {
-      languageMismatchCount += 1;
-      continue;
-    }
-
-    eligibleCandidates.push({ videoId, snippet });
-  }
-
   const qdrantConfig = eligibleCandidates.length > 0 ? getQdrantConfig() : null;
   let qdrantAvailable = Boolean(qdrantConfig);
   if (qdrantConfig) {
@@ -427,6 +669,7 @@ async function findLiveClipsForWord(word, lang = 'en') {
   for (const { videoId, snippet } of eligibleCandidates) {
     if (matchedClips.length >= CLIP_RESULT_LIMIT) break;
 
+    console.info(`[Clip] ${videoId} (${snippet.title || 'sin título'}): inicio de evaluación para "${word}" en ${relevanceLanguage}.`);
     try {
       transcriptAttempts += 1;
       let cachedTranscript = null;
@@ -442,9 +685,9 @@ async function findLiveClipsForWord(word, lang = 'en') {
       let transcript = cachedTranscript?.transcript;
       let matches = cachedTranscript?.matches || [];
       if (transcript) {
-        console.info(`[Transcript cache] HIT ${videoId}`);
+        console.info(`[Transcript cache] ${videoId}: HIT, ${transcript.length} segmentos disponibles.`);
       } else {
-        console.info(`[Transcript cache] MISS ${videoId}${qdrantAvailable ? '' : ' (Qdrant no disponible)'}`);
+        console.info(`[Transcript cache] ${videoId}: MISS${qdrantAvailable ? '' : ' (Qdrant no disponible)'}; pruebo youtube-transcript y luego yt-dlp.`);
         transcript = await requestTranscript(videoId, lang);
         if (transcript && qdrantAvailable) {
           try {
@@ -462,7 +705,10 @@ async function findLiveClipsForWord(word, lang = 'en') {
       if (!transcript) throw new Error(`No transcript is available for ${videoId}.`);
       transcriptSuccesses += 1;
       const matchIndex = transcript.findIndex((line) => regex.test(line.text));
-      if (matchIndex === -1) continue;
+      if (matchIndex === -1) {
+        console.info(`[Clip] ${videoId}: descartado; la transcripción existe pero no contiene "${word}" como palabra completa.`);
+        continue;
+      }
 
       const segment = transcript[matchIndex];
       const startSec = Math.max(0, Math.floor(segment.offset / 1000) - 1);
@@ -483,6 +729,7 @@ async function findLiveClipsForWord(word, lang = 'en') {
         targetSentence: fullSentence
       };
       matchedClips.push(clip);
+      console.info(`[Clip] ${videoId}: clip recuperado para "${word}" en ${startSec}s-${endSec}s.`);
 
       if (qdrantAvailable) {
         const match = {
@@ -512,7 +759,8 @@ async function findLiveClipsForWord(word, lang = 'en') {
       }
     } catch (error) {
       transcriptFailures += 1;
-      console.warn(`[YouTube API] No se pudieron leer subtítulos de ${videoId}: ${error.message}`);
+      console.warn(`[Clip] ${videoId}: descartado para "${word}"; falló la recuperación de subtítulos: ${error.message}`);
+      if (error.status === 429) break;
     }
   }
 
@@ -522,6 +770,9 @@ async function findLiveClipsForWord(word, lang = 'en') {
     + `errores de subtítulos: ${transcriptFailures}/${transcriptAttempts}`
   );
   if (matchedClips.length === 0) {
+    const circuitError = getCircuitOpenError();
+    if (circuitError) throw circuitError;
+
     if (transcriptAttempts > 0 && transcriptFailures === transcriptAttempts) {
       const error = new Error('YouTube devolvió videos con subtítulos, pero no fue posible obtener sus transcripciones.');
       error.status = 502;
@@ -544,10 +795,18 @@ async function findLiveClipsForWord(word, lang = 'en') {
 }
 
 export async function findClipsForWord(word, lang = 'en') {
+  const cachedClips = await getCachedFallback(word, lang);
+  if (cachedClips.length >= CLIP_RESULT_LIMIT) return cachedClips.slice(0, CLIP_RESULT_LIMIT);
+
   try {
-    return await findLiveClipsForWord(word, lang);
+    const liveClips = await findLiveClipsForWord(word, lang);
+    const combined = new Map(cachedClips.map((clip) => [`${clip.videoId}:${clip.startSec}`, clip]));
+    liveClips.forEach((clip) => {
+      const key = `${clip.videoId}:${clip.startSec}`;
+      if (!combined.has(key)) combined.set(key, clip);
+    });
+    return [...combined.values()].slice(0, CLIP_RESULT_LIMIT);
   } catch (error) {
-    const cachedClips = await getCachedFallback(word, lang);
     if (cachedClips.length) return cachedClips;
     throw error;
   }

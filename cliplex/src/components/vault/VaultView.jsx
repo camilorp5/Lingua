@@ -134,7 +134,7 @@ export default function VaultView({
         disabled={isSearching || selectedWords.length === 0}
         className="sticky bottom-0 rounded-2xl bg-purple-500 py-3 text-sm font-black text-white shadow-lg disabled:opacity-50"
       >
-        {isSearching ? 'Buscando clips…' : `Buscar y mezclar clips (${selectedWords.length})`}
+        Guardar palabras ({selectedWords.length})
       </button>
     </div>
   );

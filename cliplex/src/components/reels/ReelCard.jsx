@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import YouTube from 'react-youtube';
+
+function getMountedPlayer(player, isReady) {
+  if (!player || !isReady) return null;
+  try {
+    return player.getIframe?.()?.isConnected ? player : null;
+  } catch {
+    return null;
+  }
+}
 
 export default function ReelCard({
   clip,
@@ -8,67 +17,65 @@ export default function ReelCard({
   shouldMountPlayer = true,
   hideTranslation = false,
   onWordTap,
-  onVideoWatched,
 }) {
   const playerRef = useRef(null);
   const isPlayerReadyRef = useRef(false);
-  const watchedClipRef = useRef(null);
-  const onVideoWatchedRef = useRef(onVideoWatched);
-  const clipRef = useRef(clip);
-  const clipKey = clip?.id || clip?.videoId;
 
   const [isPlayerReady, setIsPlayerReady] = useState(false);
+  const [playerReadyVersion, setPlayerReadyVersion] = useState(0);
   const [pauseIndicator, setPauseIndicator] = useState('hidden');
   const [playbackRate, setPlaybackRate] = useState(1);
   // 'height' = llena el alto y recorta horizontales | 'width' = ajusta al ancho sin recortar
   const [fitMode, setFitMode] = useState('height');
 
   useEffect(() => {
-    onVideoWatchedRef.current = onVideoWatched;
-    clipRef.current = clip;
-  }, [onVideoWatched, clip]);
+    if (!shouldMountPlayer || !isPlayerReady || !clip?.videoId) return undefined;
 
-  useEffect(() => {
-    watchedClipRef.current = null;
-  }, [clipKey]);
-
-  const markClipWatched = useCallback(() => {
-    if (watchedClipRef.current === clipKey) return;
-    watchedClipRef.current = clipKey;
-    onVideoWatchedRef.current?.(clipRef.current);
-  }, [clipKey]);
-
-  useEffect(() => {
-    const player = playerRef.current;
-    if (!player || !isPlayerReadyRef.current || !clip?.videoId) return;
-
-    try {
-      if (isActive) {
-        if (typeof clip.startSec === 'number') {
-          player.seekTo(clip.startSec, true);
-        }
-        player.playVideo();
-      } else {
-        player.pauseVideo();
+    let frameId;
+    let attempts = 0;
+    const syncPlayer = () => {
+      const player = getMountedPlayer(playerRef.current, isPlayerReadyRef.current);
+      if (!player) {
+        attempts += 1;
+        if (attempts < 60) frameId = requestAnimationFrame(syncPlayer);
+        return;
       }
-    } catch {
-      // Evita errores si el iframe se está desmontando
-    }
-  }, [isActive, clip?.videoId, clip?.startSec]);
+
+      try {
+        player.setPlaybackRate(playbackRate);
+        if (isActive) {
+          if (typeof clip.startSec === 'number') player.seekTo(clip.startSec, true);
+          player.playVideo();
+        } else {
+          player.pauseVideo();
+        }
+      } catch {
+        // El iframe puede desmontarse entre la comprobación y el comando.
+      }
+    };
+
+    frameId = requestAnimationFrame(syncPlayer);
+    return () => cancelAnimationFrame(frameId);
+  }, [clip?.startSec, clip?.videoId, isActive, isPlayerReady, playerReadyVersion, playbackRate, shouldMountPlayer]);
+
+  useEffect(() => {
+    if (shouldMountPlayer) return;
+    playerRef.current = null;
+    isPlayerReadyRef.current = false;
+  }, [shouldMountPlayer]);
 
   useEffect(() => {
     if (!isActive || !clip?.endSec) return;
 
     const interval = setInterval(() => {
-      const player = playerRef.current;
-      if (!player || !isPlayerReadyRef.current) return;
+      const player = getMountedPlayer(playerRef.current, isPlayerReadyRef.current);
+      if (!player) return;
 
       try {
         if (typeof player.getCurrentTime === 'function') {
           const current = player.getCurrentTime();
           const start = clip.startSec || 0;
           if (current >= clip.endSec) {
-            markClipWatched();
             const wasPlaying = [1, 3].includes(player.getPlayerState());
             player.seekTo(start, true);
             if (wasPlaying) player.playVideo();
@@ -82,12 +89,12 @@ export default function ReelCard({
     }, 300);
 
     return () => clearInterval(interval);
-  }, [isActive, clip?.startSec, clip?.endSec, markClipWatched]);
+  }, [isActive, clip?.startSec, clip?.endSec, shouldMountPlayer]);
 
   const handleSpeedChange = (speed) => {
     setPlaybackRate(speed);
-    const player = playerRef.current;
-    if (player && isPlayerReadyRef.current && typeof player.setPlaybackRate === 'function') {
+    const player = getMountedPlayer(playerRef.current, isPlayerReadyRef.current);
+    if (player && typeof player.setPlaybackRate === 'function') {
       try {
         player.setPlaybackRate(speed);
       } catch {
@@ -97,8 +104,8 @@ export default function ReelCard({
   };
 
   const togglePlayback = () => {
-    const player = playerRef.current;
-    if (!player || !isPlayerReadyRef.current) return;
+    const player = getMountedPlayer(playerRef.current, isPlayerReadyRef.current);
+    if (!player) return;
 
     try {
       const state = player.getPlayerState();
@@ -131,7 +138,10 @@ export default function ReelCard({
       rel: 0,
       playsinline: 1,
       enablejsapi: 1,
-      origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+      ...(typeof window !== 'undefined'
+        && !['localhost', '127.0.0.1'].includes(window.location.hostname)
+        ? { origin: window.location.origin }
+        : {}),
     },
   };
 
@@ -159,24 +169,14 @@ export default function ReelCard({
                 playerRef.current = e.target;
                 isPlayerReadyRef.current = true;
                 setIsPlayerReady(true);
-                try {
-                  e.target.setPlaybackRate(playbackRate);
-                  if (isActive) {
-                    if (typeof clip.startSec === 'number') {
-                      e.target.seekTo(clip.startSec, true);
-                    }
-                    e.target.playVideo();
-                  }
-                } catch {
-                  // Ignora errores al inicializar
-                }
+                setPlayerReadyVersion((version) => version + 1);
               }}
               onStateChange={(e) => {
+                  if (!getMountedPlayer(e.target, isPlayerReadyRef.current)) return;
                 if (e.data === 1) {
                   setPauseIndicator('hidden');
                 }
                 if (e.data === 0 && isActive) {
-                  markClipWatched();
                   e.target.seekTo(clip.startSec || 0, true);
                   e.target.playVideo();
                 }

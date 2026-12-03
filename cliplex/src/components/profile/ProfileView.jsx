@@ -5,7 +5,6 @@ export default function ProfileView({
   profiles,
   activeProfileId,
   settings,
-  watchedVideoCount,
   onSelectProfile,
   onCreateProfile,
   onUpdate
@@ -38,9 +37,6 @@ export default function ProfileView({
       <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
         <div>
           <h2 className="text-sm font-bold text-white">Perfiles</h2>
-          <p className="text-xs text-slate-400 mt-1">
-            El historial de videos vistos se guarda por perfil en este navegador.
-          </p>
         </div>
         <label className="text-xs text-slate-300 flex flex-col gap-1">
           Perfil activo
@@ -71,7 +67,6 @@ export default function ProfileView({
             Crear
           </button>
         </form>
-        <p className="text-xs text-slate-400">Videos vistos: {watchedVideoCount}</p>
       </section>
 
       <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">

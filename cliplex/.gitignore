@@ -27,3 +27,4 @@ server/cache/clip-cache.json
 *.njsproj
 *.sln
 *.sw?
+server/cookies.txt

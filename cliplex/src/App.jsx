@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Header from './components/layout/Header.jsx';
 import BottomNav from './components/layout/BottomNav.jsx';
 import FrictionView from './components/friction/FrictionView.jsx';
@@ -17,6 +17,15 @@ import { evaluateSentence, fetchWordClips, importVideo } from './services/apiCli
 
 const EMPTY_VAULT = [];
 
+function shuffleClips(clips) {
+  const shuffled = [...clips];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const randomIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[randomIndex]] = [shuffled[randomIndex], shuffled[index]];
+  }
+  return shuffled;
+}
+
 export default function App() {
   const [uiLang, setUiLang] = useState('es');
   const [targetLang, setTargetLang] = useState('en');
@@ -24,6 +33,8 @@ export default function App() {
   const [mixedClips, setMixedClips] = useState([]);
   const [isSearchingVault, setIsSearchingVault] = useState(false);
   const [vaultSearchError, setVaultSearchError] = useState('');
+  const autoSearchedVaultWords = useRef(new Set());
+  const activeVaultSearchCount = useRef(0);
   const [activeTab, setActiveTab] = useState('immersion');
   const [activeWordIndex, setActiveWordIndex] = useState(0);
   const [activeClipIndex, setActiveClipIndex] = useState(0);
@@ -48,14 +59,10 @@ export default function App() {
     profiles,
     activeProfileId,
     settings: profileSettings,
-    watchedVideoCount,
     storageError: profileStorageError,
     updateSettings: updateProfileSettings,
     createProfile,
-    selectProfile,
-    registerVideos,
-    markVideoWatched,
-    isVideoWatched
+    selectProfile
   } = useProfileSettings();
   const availableLanguages = LANGUAGES.filter(
     (language) => profileSettings.learningLanguages.includes(language.code)
@@ -85,19 +92,13 @@ export default function App() {
   const currentClip = currentWordClips[activeClipIndex] || currentWordClips[0];
 
   useEffect(() => {
-    if (!currentWord?.word) return undefined;
+    if (!currentWord?.word || (vaultWords.length > 0 && targetLang === vaultLanguage)) {
+      return undefined;
+    }
     const controller = new AbortController();
     loadWordClips(currentWord.word, controller.signal);
     return () => controller.abort();
-  }, [currentWord?.word, loadWordClips]);
-
-  useEffect(() => {
-    registerVideos(targetLang, wordList.flatMap((item) => item.clips || []));
-  }, [activeProfileId, registerVideos, targetLang, wordList]);
-
-  useEffect(() => {
-    registerVideos(vaultLanguage, mixedClips);
-  }, [activeProfileId, registerVideos, vaultLanguage, mixedClips]);
+  }, [currentWord?.word, loadWordClips, targetLang, vaultLanguage, vaultWords.length]);
 
   function playClipAudio(textToSpeak, langCode = targetLang, speed = playbackSpeed, muteWord = false) {
     if (!('speechSynthesis' in window)) {
@@ -176,17 +177,34 @@ export default function App() {
     }
   }
 
-  async function searchAndMixVaultClips(language, selectedWords) {
-    if (!selectedWords.length) return;
+  const searchAndMixVaultClips = useCallback(async (language, selectedWords, { activateFeed = true } = {}) => {
+    const words = [...new Set(selectedWords.filter((word) => typeof word === 'string' && word.trim()))];
+    if (!words.length) return;
+
+    activeVaultSearchCount.current += 1;
     setIsSearchingVault(true);
     setVaultSearchError('');
-    setMixedClips([]);
+    setMixedClips((current) => (current.length ? current : currentWordClips));
+    setVaultLanguage(language);
+    setTargetLang(language);
+    if (activateFeed) setActiveTab('immersion');
     try {
       const vocabulary = vaults[language] || [];
-      const results = await Promise.allSettled(selectedWords.map(async (word) => {
+      const results = await Promise.allSettled(words.map(async (word) => {
         const clips = await fetchWordClips({ word, targetLang: language, uiLang });
         const wordEntry = vocabulary.find((item) => item.word.toLowerCase() === word.toLowerCase());
-        return clips.map((clip) => ({ ...clip, keyword: word, vocabularyWord: wordEntry }));
+        const shuffledClips = shuffleClips(
+          clips.map((clip) => ({ ...clip, keyword: word, vocabularyWord: wordEntry }))
+        );
+        setMixedClips((current) => {
+          const uniqueClips = new Map(current.map((clip) => [`${clip.videoId}:${clip.startSec || 0}`, clip]));
+          shuffledClips.forEach((clip) => {
+            const key = `${clip.videoId}:${clip.startSec || 0}`;
+            if (!uniqueClips.has(key)) uniqueClips.set(key, clip);
+          });
+          return [...uniqueClips.values()];
+        });
+        return shuffledClips;
       }));
       const failedSearches = results.filter((result) => result.status === 'rejected');
       const uniqueClips = new Map();
@@ -203,32 +221,33 @@ export default function App() {
         throw new Error(details.join(' ') || 'No se encontraron clips para las palabras seleccionadas.');
       }
 
-      const unseenClips = [];
-      const seenClips = [];
-      availableClips.forEach((clip) => (
-        (isVideoWatched(language, clip.videoId) ? seenClips : unseenClips).push(clip)
-      ));
-      for (const clips of [unseenClips, seenClips]) {
-        for (let index = clips.length - 1; index > 0; index -= 1) {
-          const randomIndex = Math.floor(Math.random() * (index + 1));
-          [clips[index], clips[randomIndex]] = [clips[randomIndex], clips[index]];
-        }
-      }
-      setMixedClips([...unseenClips, ...seenClips].slice(0, 10));
       if (failedSearches.length) {
-        const failedWords = selectedWords.filter((_, index) => results[index].status === 'rejected');
+        const failedWords = words.filter((_, index) => results[index].status === 'rejected');
         setVaultSearchError(`Sin resultados para: ${failedWords.join(', ')}. Se mezclaron los clips disponibles.`);
       }
-      setVaultLanguage(language);
-      setTargetLang(language);
-      setActiveTab('immersion');
     } catch (error) {
       console.error('Could not search vault vocabulary clips:', error);
       setVaultSearchError(error.message || 'No se pudieron buscar clips.');
     } finally {
-      setIsSearchingVault(false);
+      activeVaultSearchCount.current -= 1;
+      setIsSearchingVault(activeVaultSearchCount.current > 0);
     }
-  }
+  }, [currentWordClips, uiLang, vaults]);
+
+  useEffect(() => {
+    const newWords = vaultWords
+      .map((item) => item.word?.trim())
+      .filter(Boolean)
+      .filter((word) => {
+        const key = `${vaultLanguage}:${word.toLocaleLowerCase()}`;
+        if (autoSearchedVaultWords.current.has(key)) return false;
+        autoSearchedVaultWords.current.add(key);
+        return true;
+      });
+    if (newWords.length) {
+      searchAndMixVaultClips(vaultLanguage, newWords, { activateFeed: false });
+    }
+  }, [searchAndMixVaultClips, vaultLanguage, vaultWords]);
 
   async function processImportedLink() {
     if (!importUrl.trim()) return;
@@ -325,9 +344,7 @@ export default function App() {
               clip={currentClip}
               feedClips={mixedClips.length ? mixedClips : undefined}
               activeProfileId={activeProfileId}
-              targetLang={mixedClips.length ? vaultLanguage : targetLang}
-              isVideoWatched={isVideoWatched}
-              isLoading={isLoading && mixedClips.length === 0}
+              isLoading={isSearchingVault || (isLoading && mixedClips.length === 0)}
               clipIndex={activeClipIndex}
               playbackSpeed={playbackSpeed}
               isPlaying={isPlaying}
@@ -341,7 +358,6 @@ export default function App() {
               onToggleVault={() => currentWord && toggleVault(currentWord, targetLang)}
               onToggleTranslation={() => setHideTranslation((hidden) => !hidden)}
               onSelectWord={(selection) => setSelectedWordModal({ ...selection, targetLang })}
-              onVideoWatched={(clip) => markVideoWatched(targetLang, clip.videoId)}
               onNextClip={goToNextClip}
             />
           )}
@@ -407,7 +423,6 @@ export default function App() {
               profiles={profiles}
               activeProfileId={activeProfileId}
               settings={profileSettings}
-              watchedVideoCount={watchedVideoCount}
               onSelectProfile={handleProfileSelect}
               onCreateProfile={(name) => {
                 createProfile(name);
