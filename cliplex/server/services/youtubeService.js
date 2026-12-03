@@ -472,7 +472,10 @@ async function findCachedClipsForWord(word, lang) {
 
     for (const point of data?.result?.points || []) {
       const payload = point.payload || {};
-      if (typeof payload.videoId !== 'string') continue;
+      if (typeof payload.videoId !== 'string') {
+        console.info(`[Transcript cache] punto ${point.id}: descartado para "${word}"; falta videoId.`);
+        continue;
+      }
       const transcript = normalizeTranscriptSegments(payload.transcript);
       if (!transcript) {
         console.info(`[Transcript cache] ${payload.videoId}: descartada; no hay segmentos válidos para "${word}".`);
@@ -507,6 +510,7 @@ async function findCachedClipsForWord(word, lang) {
     offset = data?.result?.next_page_offset;
   } while (offset !== undefined && offset !== null && clips.size < CLIP_RESULT_LIMIT);
 
+  console.info(`[Diagnóstico caché] palabra="${word}" idioma=${lang} clipsRecuperados=${clips.size} límite=${CLIP_RESULT_LIMIT}.`);
   return shuffleClips([...clips.values()]);
 }
 
@@ -539,11 +543,13 @@ async function fetchVideoDetails(videoIds, apiKey) {
 
 function filterEligibleCandidates(candidates, videoDetails, lang, word, source) {
   let languageMismatchCount = 0;
+  let missingVideoIdCount = 0;
   const eligible = [];
 
   candidates.forEach((item) => {
     const videoId = item.id?.videoId;
     if (!videoId) {
+      missingVideoIdCount += 1;
       console.info(`[YouTube API] ${source}: se descarta un resultado sin videoId para "${word}".`);
       return;
     }
@@ -569,6 +575,12 @@ function filterEligibleCandidates(candidates, videoDetails, lang, word, source) 
     eligible.push({ videoId, snippet });
   });
 
+  console.info(
+    `[Diagnóstico candidatos] palabra="${word}" idioma=${lang} fuente="${source}" `
+    + `total=${candidates.length} aptos=${eligible.length} `
+    + `idiomaRechazado=${languageMismatchCount} sinVideoId=${missingVideoIdCount}.`
+  );
+
   return { eligible, languageMismatchCount };
 }
 
@@ -581,6 +593,7 @@ async function findLiveClipsForWord(word, lang = 'en') {
   }
 
   const relevanceLanguage = lang.trim().replace(/_/g, '-').split('-')[0];
+  console.info(`[Diagnóstico búsqueda] inicio palabra="${word}" idiomaObjetivo=${relevanceLanguage}.`);
   const searchData = await fetchYouTubeJson(
     'https://www.googleapis.com/youtube/v3/search',
     {
@@ -595,7 +608,9 @@ async function findLiveClipsForWord(word, lang = 'en') {
   );
   let candidates = Array.isArray(searchData.items) ? searchData.items : [];
   const seenCandidateIds = new Set(candidates.map((item) => item.id?.videoId).filter(Boolean));
+  const initialCandidateCount = candidates.length;
   console.info(`[YouTube API] "${word}" (${relevanceLanguage}): búsqueda con captions devolvió ${candidates.length} candidatos.`);
+  console.info(`[Diagnóstico búsqueda] palabra="${word}" idioma=${relevanceLanguage} poolInicial=${initialCandidateCount} IDsÚnicos=${seenCandidateIds.size}.`);
 
   const initialVideoDetails = await fetchVideoDetails([...seenCandidateIds], apiKey);
   const initialFilter = filterEligibleCandidates(
@@ -607,6 +622,8 @@ async function findLiveClipsForWord(word, lang = 'en') {
   );
   const eligibleCandidates = [...initialFilter.eligible];
   let languageMismatchCount = initialFilter.languageMismatchCount;
+  let expandedCandidateCount = 0;
+  let expandedUniqueCandidateCount = 0;
 
   if (eligibleCandidates.length < CLIP_RESULT_LIMIT) {
     console.info(`[YouTube API] "${word}": solo ${eligibleCandidates.length} candidatos aptos; amplío pool sin filtro de captions para incluir videos con subtítulos automáticos.`);
@@ -621,10 +638,14 @@ async function findLiveClipsForWord(word, lang = 'en') {
       },
       apiKey
     );
-    const expandedCandidates = (Array.isArray(expandedSearch.items) ? expandedSearch.items : [])
+    const expandedResults = Array.isArray(expandedSearch.items) ? expandedSearch.items : [];
+    expandedCandidateCount = expandedResults.length;
+    const expandedCandidates = expandedResults
       .filter((item) => item.id?.videoId && !seenCandidateIds.has(item.id.videoId));
+    expandedUniqueCandidateCount = expandedCandidates.length;
+    const duplicateOrInvalidCount = expandedCandidateCount - expandedUniqueCandidateCount;
     expandedCandidates.forEach((item) => seenCandidateIds.add(item.id.videoId));
-    console.info(`[YouTube API] "${word}": búsqueda ampliada añadió ${expandedCandidates.length} candidatos nuevos.`);
+    console.info(`[YouTube API] "${word}": búsqueda ampliada devolvió ${expandedCandidateCount}; añadió ${expandedCandidates.length} IDs únicos (${duplicateOrInvalidCount} duplicados/sin ID).`);
 
     if (expandedCandidates.length) {
       candidates = [...candidates, ...expandedCandidates];
@@ -656,6 +677,8 @@ async function findLiveClipsForWord(word, lang = 'en') {
   let transcriptAttempts = 0;
   let transcriptFailures = 0;
   let transcriptSuccesses = 0;
+  let wordMismatchCount = 0;
+  let skippedAtLimitCount = 0;
   const qdrantConfig = eligibleCandidates.length > 0 ? getQdrantConfig() : null;
   let qdrantAvailable = Boolean(qdrantConfig);
   if (qdrantConfig) {
@@ -666,8 +689,15 @@ async function findLiveClipsForWord(word, lang = 'en') {
       console.warn(`[Transcript cache] Qdrant no disponible: ${error.message}`);
     }
   }
-  for (const { videoId, snippet } of eligibleCandidates) {
-    if (matchedClips.length >= CLIP_RESULT_LIMIT) break;
+  for (let candidateIndex = 0; candidateIndex < eligibleCandidates.length; candidateIndex += 1) {
+    const { videoId, snippet } = eligibleCandidates[candidateIndex];
+    if (matchedClips.length >= CLIP_RESULT_LIMIT) {
+      skippedAtLimitCount = eligibleCandidates.length - candidateIndex;
+      for (const remaining of eligibleCandidates.slice(candidateIndex)) {
+        console.info(`[Diagnóstico video] ${remaining.videoId}: omitido; ya se alcanzó el límite de ${CLIP_RESULT_LIMIT} clips para "${word}".`);
+      }
+      break;
+    }
 
     console.info(`[Clip] ${videoId} (${snippet.title || 'sin título'}): inicio de evaluación para "${word}" en ${relevanceLanguage}.`);
     try {
@@ -706,7 +736,9 @@ async function findLiveClipsForWord(word, lang = 'en') {
       transcriptSuccesses += 1;
       const matchIndex = transcript.findIndex((line) => regex.test(line.text));
       if (matchIndex === -1) {
+        wordMismatchCount += 1;
         console.info(`[Clip] ${videoId}: descartado; la transcripción existe pero no contiene "${word}" como palabra completa.`);
+        console.info(`[Diagnóstico video] ${videoId}: RECHAZADO; motivo=palabra_no_encontrada; idioma=${relevanceLanguage}.`);
         continue;
       }
 
@@ -730,6 +762,7 @@ async function findLiveClipsForWord(word, lang = 'en') {
       };
       matchedClips.push(clip);
       console.info(`[Clip] ${videoId}: clip recuperado para "${word}" en ${startSec}s-${endSec}s.`);
+      console.info(`[Diagnóstico video] ${videoId}: APROBADO; motivo=coincidencia_en_transcripción; idioma=${relevanceLanguage}; intervalo=${startSec}-${endSec}s.`);
 
       if (qdrantAvailable) {
         const match = {
@@ -760,9 +793,20 @@ async function findLiveClipsForWord(word, lang = 'en') {
     } catch (error) {
       transcriptFailures += 1;
       console.warn(`[Clip] ${videoId}: descartado para "${word}"; falló la recuperación de subtítulos: ${error.message}`);
+      console.info(`[Diagnóstico video] ${videoId}: RECHAZADO; motivo=error_de_subtítulos; idioma=${relevanceLanguage}; error=${error.message}.`);
       if (error.status === 429) break;
     }
   }
+
+  console.info(
+    `[Diagnóstico búsqueda] fin palabra="${word}" idioma=${relevanceLanguage} `
+    + `poolInicial=${initialCandidateCount} poolAmpliado=${expandedCandidateCount} `
+    + `nuevosIDsÚnicos=${expandedUniqueCandidateCount} IDsÚnicos=${seenCandidateIds.size} `
+    + `candidatosAptos=${eligibleCandidates.length} `
+    + `idiomaRechazado=${languageMismatchCount} transcripciones=${transcriptSuccesses} `
+    + `sinCoincidencia=${wordMismatchCount} errores=${transcriptFailures} `
+    + `aprobados=${matchedClips.length} omitidosPorLímite=${skippedAtLimitCount}.`
+  );
 
   console.log(
     `[YouTube API] Idioma distinto: ${languageMismatchCount}; `
@@ -796,7 +840,12 @@ async function findLiveClipsForWord(word, lang = 'en') {
 
 export async function findClipsForWord(word, lang = 'en') {
   const cachedClips = await getCachedFallback(word, lang);
-  if (cachedClips.length >= CLIP_RESULT_LIMIT) return cachedClips.slice(0, CLIP_RESULT_LIMIT);
+  if (cachedClips.length >= CLIP_RESULT_LIMIT) {
+    console.info(`[Diagnóstico búsqueda] fin palabra="${word}" idioma=${lang} fuente=Qdrant cacheados=${cachedClips.length} clipsDevueltos=${CLIP_RESULT_LIMIT}.`);
+    return cachedClips.slice(0, CLIP_RESULT_LIMIT);
+  }
+
+  console.info(`[Diagnóstico búsqueda] palabra="${word}" idioma=${lang} cacheados=${cachedClips.length}; inicio de búsqueda complementaria en YouTube.`);
 
   try {
     const liveClips = await findLiveClipsForWord(word, lang);
@@ -805,9 +854,14 @@ export async function findClipsForWord(word, lang = 'en') {
       const key = `${clip.videoId}:${clip.startSec}`;
       if (!combined.has(key)) combined.set(key, clip);
     });
-    return [...combined.values()].slice(0, CLIP_RESULT_LIMIT);
+    const results = [...combined.values()].slice(0, CLIP_RESULT_LIMIT);
+    console.info(`[Diagnóstico búsqueda] fin palabra="${word}" idioma=${lang} cacheados=${cachedClips.length} clipsNuevos=${liveClips.length} únicos=${combined.size} devueltos=${results.length}.`);
+    return results;
   } catch (error) {
-    if (cachedClips.length) return cachedClips;
+    if (cachedClips.length) {
+      console.info(`[Diagnóstico búsqueda] fin palabra="${word}" idioma=${lang} fuente=Qdrant errorVivo="${error.message}" clipsDevueltos=${cachedClips.length}.`);
+      return cachedClips;
+    }
     throw error;
   }
 }
