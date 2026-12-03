@@ -16,6 +16,28 @@ import useWordClips from './hooks/useWordClips.js';
 import { evaluateSentence, fetchWordClips, importVideo } from './services/apiClient.js';
 
 const EMPTY_VAULT = [];
+const PRACTICE_EXAMPLES = {
+  en: (word) => `I heard “${word}” in a conversation today.`,
+  es: (word) => `Hoy escuché “${word}” en una conversación.`,
+  pt: (word) => `Hoje ouvi “${word}” em uma conversa.`,
+  it: (word) => `Oggi ho sentito “${word}” in una conversazione.`,
+  de: (word) => `Heute habe ich „${word}“ in einem Gespräch gehört.`
+};
+
+function normalizePracticeText(value) {
+  return value.normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function sentenceContainsWord(sentence, word) {
+  const normalizedSentence = normalizePracticeText(sentence || '');
+  const normalizedWord = normalizePracticeText(word || '');
+  return Boolean(normalizedWord)
+    && ` ${normalizedSentence} `.includes(` ${normalizedWord} `);
+}
 
 function shuffleClips(clips) {
   const shuffled = [...clips];
@@ -44,6 +66,7 @@ export default function App() {
   const [selectedWordModal, setSelectedWordModal] = useState(null);
   const [clozeInput, setClozeInput] = useState('');
   const [clozeFeedback, setClozeFeedback] = useState(null);
+  const [selectedPracticeWord, setSelectedPracticeWord] = useState('');
   const [isListeningSpeech, setIsListeningSpeech] = useState(false);
   const [frictionError, setFrictionError] = useState('');
   const [userSentence, setUserSentence] = useState('');
@@ -90,6 +113,19 @@ export default function App() {
     [currentWord?.clips]
   );
   const currentClip = currentWordClips[activeClipIndex] || currentWordClips[0];
+  const practiceWords = [...new Set([
+    ...wordList.map((item) => item.word),
+    ...vaultWords.map((item) => item.word),
+    ...mixedClips.map((item) => item.keyword)
+  ].filter(Boolean))];
+  const practiceWord = practiceWords.includes(selectedPracticeWord)
+    ? selectedPracticeWord
+    : currentWord?.word || practiceWords[0] || '';
+  const practiceClips = [...currentWordClips, ...mixedClips];
+  const exampleClip = practiceClips.find((item) => sentenceContainsWord(item.targetSentence, practiceWord));
+  const exampleSentence = exampleClip?.targetSentence
+    || PRACTICE_EXAMPLES[targetLang]?.(practiceWord)
+    || PRACTICE_EXAMPLES.en(practiceWord);
 
   useEffect(() => {
     if (!currentWord?.word || (vaultWords.length > 0 && targetLang === vaultLanguage)) {
@@ -124,8 +160,8 @@ export default function App() {
   }
 
   function checkClozeAnswer(input = clozeInput) {
-    if (!currentWord) return;
-    setClozeFeedback(input.toLocaleLowerCase().trim() === currentWord.word.toLocaleLowerCase().trim()
+    if (!practiceWord) return;
+    setClozeFeedback(normalizePracticeText(input) === normalizePracticeText(practiceWord)
       ? 'correct'
       : 'incorrect');
   }
@@ -158,14 +194,14 @@ export default function App() {
   }
 
   async function evaluateSentenceWithAI() {
-    if (!userSentence.trim() || !currentWord) return;
+    if (!userSentence.trim() || !practiceWord) return;
     setIsEvaluatingSentence(true);
     setAiEvaluation(null);
     setEvaluationError('');
     try {
       const result = await evaluateSentence({
         sentence: userSentence,
-        word: currentWord.word,
+        word: practiceWord,
         targetLang,
         uiLang
       });
@@ -363,12 +399,22 @@ export default function App() {
           )}
           {activeTab === 'friction' && (
             <FrictionView
-              word={currentWord}
-              clip={currentClip}
+              word={practiceWord ? { word: practiceWord } : null}
+              wordOptions={practiceWords}
+              exampleSentence={exampleSentence}
+              onWordChange={(nextWord) => {
+                setSelectedPracticeWord(nextWord);
+                setClozeInput('');
+                setClozeFeedback(null);
+                setUserSentence('');
+                setAiEvaluation(null);
+                setFrictionError('');
+                setEvaluationError('');
+              }}
+              onPlaySentence={() => playClipAudio(exampleSentence, targetLang)}
+              onPlayWord={() => playClipAudio(practiceWord, targetLang, 0.9)}
               translations={translations}
               clozeInput={clozeInput}
-              onClozeInput={setClozeInput}
-              onCheckAnswer={() => checkClozeAnswer()}
               clozeFeedback={clozeFeedback}
               onVoiceInput={handleVoiceInput}
               isListeningSpeech={isListeningSpeech}
@@ -377,8 +423,8 @@ export default function App() {
               onEvaluate={evaluateSentenceWithAI}
               isEvaluating={isEvaluatingSentence}
               evaluation={aiEvaluation}
-              onPlayMuted={() => playClipAudio(currentClip?.targetSentence, targetLang, playbackSpeed, true)}
-              error={frictionError || evaluationError}
+              speechError={frictionError}
+              evaluationError={evaluationError}
             />
           )}
           {activeTab === 'srs' && (
