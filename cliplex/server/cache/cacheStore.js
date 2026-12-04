@@ -90,3 +90,16 @@ export async function setCachedValue(namespace, key, value, { ttlMs, maxEntries 
 
   await persistCache();
 }
+
+// Modifica una entrada existente conservando su fecha de expiración.
+export async function updateCachedValue(namespace, key, updater) {
+  await initializeCacheStore();
+  const cacheKey = `${namespace}:${key}`;
+  const entry = cacheData.entries[cacheKey];
+  if (!entry || entry.expiresAt <= Date.now()) return false;
+
+  entry.value = updater(entry.value);
+  entry.updatedAt = Date.now();
+  await persistCache();
+  return true;
+}

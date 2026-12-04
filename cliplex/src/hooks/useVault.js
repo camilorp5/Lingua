@@ -1,44 +1,77 @@
 import { useCallback, useEffect, useState } from 'react';
 
-const STORAGE_KEY = 'clipLex_vault_by_language';
+const STORAGE_KEY = 'clipLex_vaults_by_profile';
+const LANGUAGE_STORAGE_KEY = 'clipLex_vault_by_language';
 const LEGACY_STORAGE_KEY = 'clipLex_vault';
+const EMPTY_VAULTS = {};
 
-function readVaults() {
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Bóvedas antiguas (sin perfil): se migran al perfil indicado.
+function readUnscopedVaults() {
+  const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+  if (saved) {
+    const vaults = JSON.parse(saved);
+    if (!isPlainObject(vaults)) throw new Error('Saved vault data is invalid.');
+    return vaults;
+  }
+
+  const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+  const legacyWords = legacy ? JSON.parse(legacy) : [];
+  if (!Array.isArray(legacyWords)) throw new Error('Legacy saved vault data is not a list.');
+  return legacyWords.reduce((current, word) => {
+    if (!word?.word) return current;
+    const language = word.targetLang || 'en';
+    current[language] = [...(current[language] || []), word];
+    return current;
+  }, {});
+}
+
+function readVaultsByProfile(migrationProfileId) {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
-      const vaults = JSON.parse(saved);
-      if (!vaults || typeof vaults !== 'object' || Array.isArray(vaults)) {
-        throw new Error('Saved vault data is invalid.');
-      }
-      return { vaults, error: '' };
+      const vaultsByProfile = JSON.parse(saved);
+      if (!isPlainObject(vaultsByProfile)) throw new Error('Saved vault data is invalid.');
+      return { vaultsByProfile, error: '' };
     }
 
-    const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
-    const legacyWords = legacy ? JSON.parse(legacy) : [];
-    if (!Array.isArray(legacyWords)) throw new Error('Legacy saved vault data is not a list.');
-    const vaults = legacyWords.reduce((current, word) => {
-      if (!word?.word) return current;
-      const language = word.targetLang || 'en';
-      current[language] = [...(current[language] || []), word];
-      return current;
-    }, {});
-    return { vaults, error: '' };
+    const unscoped = readUnscopedVaults();
+    return {
+      vaultsByProfile: migrationProfileId && Object.keys(unscoped).length
+        ? { [migrationProfileId]: unscoped }
+        : {},
+      error: ''
+    };
   } catch (error) {
     console.error('Could not read the saved vault:', error);
-    return { vaults: {}, error: 'Could not load the saved vocabulary from this browser.' };
+    return { vaultsByProfile: {}, error: 'Could not load the saved vocabulary from this browser.' };
   }
 }
 
-export default function useVault() {
-  const [initialState] = useState(readVaults);
-  const [vaults, setVaults] = useState(initialState.vaults);
+export default function useVault(profileId, migrationProfileId = profileId) {
+  const [initialState] = useState(() => readVaultsByProfile(migrationProfileId));
+  const [vaultsByProfile, setVaultsByProfile] = useState(initialState.vaultsByProfile);
   const [storageError, setStorageError] = useState(initialState.error);
+  const vaults = (profileId && vaultsByProfile[profileId]) || EMPTY_VAULTS;
+
+  // Aplica un cambio solo a la bóveda del perfil activo.
+  const setVaults = useCallback((update) => {
+    if (!profileId) return;
+    setVaultsByProfile((current) => {
+      const profileVaults = current[profileId] || EMPTY_VAULTS;
+      const nextVaults = update(profileVaults);
+      return nextVaults === profileVaults ? current : { ...current, [profileId]: nextVaults };
+    });
+  }, [profileId]);
 
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(vaults));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(vaultsByProfile));
+      localStorage.removeItem(LANGUAGE_STORAGE_KEY);
       localStorage.removeItem(LEGACY_STORAGE_KEY);
       if (active) setStorageError('');
     }).catch((error) => {
@@ -48,7 +81,7 @@ export default function useVault() {
     return () => {
       active = false;
     };
-  }, [vaults]);
+  }, [vaultsByProfile]);
 
   const toggleVault = useCallback((wordObj, language) => {
     if (!wordObj?.word) return;
@@ -74,7 +107,7 @@ export default function useVault() {
         }, ...words]
       };
     });
-  }, []);
+  }, [setVaults]);
 
   const addWord = useCallback((wordObj, language) => {
     if (!wordObj?.word?.trim()) return;
@@ -96,7 +129,7 @@ export default function useVault() {
         }, ...words]
       };
     });
-  }, []);
+  }, [setVaults]);
 
   const removeWord = useCallback((word, language) => {
     setVaults((current) => ({
@@ -105,7 +138,7 @@ export default function useVault() {
         (item) => item.word.toLowerCase() !== word.toLowerCase()
       )
     }));
-  }, []);
+  }, [setVaults]);
 
   const isWordInVault = useCallback((word, language) => (
     (vaults[language] || []).some((item) => item.word.toLowerCase() === word?.toLowerCase())
@@ -127,7 +160,7 @@ export default function useVault() {
           : item
       ))
     }));
-  }, []);
+  }, [setVaults]);
 
   return {
     vaults,

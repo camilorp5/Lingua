@@ -6,9 +6,11 @@ export async function fetchWordClips({
   word,
   targetLang,
   uiLang,
+  profileId,
   signal
 }) {
   const params = new URLSearchParams({ word, targetLang, uiLang });
+  if (profileId) params.set('profileId', profileId);
   const endpoint = `${API_BASE_URL}/api/clips?${params.toString()}`;
 
   if (isDev) {
@@ -54,6 +56,20 @@ export async function fetchWordClips({
 }
 
 export const getClips = fetchWordClips;
+
+export async function blockClip({ profileId, word, targetLang, videoId }) {
+  const res = await fetch(`${API_BASE_URL}/api/clips/block`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profileId, word, targetLang, videoId }),
+  });
+  const data = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    throw new Error(data?.error || `Error HTTP ${res.status}`);
+  }
+  return data;
+}
 
 export async function lookupWord({ word, targetLang, uiLang, sentenceContext = '' }) {
   if (!word) return null;

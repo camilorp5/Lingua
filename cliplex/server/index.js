@@ -2,38 +2,79 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import { findClipsForWord } from './services/youtubeService.js';
-import { getCachedValue, initializeCacheStore, setCachedValue } from './cache/cacheStore.js';
+import {
+  getCachedValue,
+  initializeCacheStore,
+  setCachedValue,
+  updateCachedValue
+} from './cache/cacheStore.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
 const SEARCH_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const NOT_FOUND_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const SEARCH_CACHE_MAX_ENTRIES = 5000;
+// Los videos eliminados por un perfil no deben volver a sugerirse: TTL prácticamente permanente.
+const BLOCKED_TTL_MS = 100 * 365 * 24 * 60 * 60 * 1000;
+const BLOCKED_MAX_ENTRIES = 50000;
+const VIDEO_ID_PATTERN = /^[\w-]{11}$/;
+const PROFILE_ID_PATTERN = /^[\w-]{1,100}$/;
 
 // Si quieres restringir a Vercel en producción, puedes pasar allowedOrigins;
 // si dejas app.use(cors()) abierto, funciona para pruebas y múltiples dominios.
 app.use(cors());
 app.use(express.json());
 
+function normalizeWord(word) {
+  return word.trim().toLocaleLowerCase();
+}
+
+function getBlockedKey(profileId, targetLang, normalizedWord) {
+  return `${profileId}:${targetLang}:${normalizedWord}`;
+}
+
+async function getBlockedVideoIds(profileId, targetLang, normalizedWord) {
+  if (!profileId) return new Set();
+  const blocked = await getCachedValue('blocked', getBlockedKey(profileId, targetLang, normalizedWord));
+  return new Set(Array.isArray(blocked) ? blocked : []);
+}
+
+function filterBlockedResponse(response, blockedIds, word) {
+  if (!blockedIds.size || response.status !== 200 || !Array.isArray(response.body)) return response;
+  const clips = response.body.filter((clip) => !blockedIds.has(clip.videoId));
+  return clips.length
+    ? { status: 200, body: clips }
+    : { status: 404, body: { error: `No quedan videos disponibles para "${word}" en este perfil.` } };
+}
+
 app.get('/', (req, res) => {
   res.json({ status: 'ok', service: 'ClipLex API' });
 });
 
 app.get('/api/clips', async (req, res) => {
-  const { word, targetLang = 'en', uiLang = 'es' } = req.query;
-  console.log(`[Server] /api/clips -> word="${word}" targetLang=${targetLang} uiLang=${uiLang}`);
+  const { word, targetLang = 'en', uiLang = 'es', profileId } = req.query;
+  console.log(`[Server] /api/clips -> word="${word}" targetLang=${targetLang} uiLang=${uiLang} profile=${profileId || '-'}`);
 
   if (typeof word !== 'string' || !word.trim()) {
     return res.status(400).json({ error: 'Falta la palabra' });
   }
+  if (profileId !== undefined && (typeof profileId !== 'string' || !PROFILE_ID_PATTERN.test(profileId))) {
+    return res.status(400).json({ error: 'Perfil inválido' });
+  }
 
-  const normalizedWord = word.trim().toLocaleLowerCase();
+  const normalizedWord = normalizeWord(word);
   const cacheKey = `${targetLang}:${normalizedWord}`;
 
   try {
+    const blockedIds = await getBlockedVideoIds(profileId, targetLang, normalizedWord);
     const cachedResponse = await getCachedValue('searches', cacheKey);
-    if (cachedResponse) {
-      return res.status(cachedResponse.status).json(cachedResponse.body);
+    // Una entrada vaciada al eliminar videos se trata como ausente para volver a buscar.
+    const isEmptyCachedList = cachedResponse?.status === 200
+      && Array.isArray(cachedResponse.body)
+      && cachedResponse.body.length === 0;
+    if (cachedResponse && !isEmptyCachedList) {
+      const filtered = filterBlockedResponse(cachedResponse, blockedIds, word.trim());
+      return res.status(filtered.status).json(filtered.body);
     }
 
     const clips = await findClipsForWord(word.trim(), targetLang);
@@ -45,7 +86,8 @@ app.get('/api/clips', async (req, res) => {
       response,
       { ttlMs: SEARCH_CACHE_TTL_MS, maxEntries: SEARCH_CACHE_MAX_ENTRIES }
     );
-    return res.json(clips);
+    const filtered = filterBlockedResponse(response, blockedIds, word.trim());
+    return res.status(filtered.status).json(filtered.body);
   } catch (err) {
     const status = err?.status || 500;
     const body = { error: err?.message || 'Error interno al buscar clips' };
@@ -61,6 +103,47 @@ app.get('/api/clips', async (req, res) => {
     }
 
     return res.status(status).json(body);
+  }
+});
+
+// Elimina un video para una palabra y un perfil: lo quita de la caché de búsqueda
+// y lo añade a la lista de bloqueo del perfil para no volver a sugerirlo.
+app.post('/api/clips/block', async (req, res) => {
+  const { profileId, word, targetLang = 'en', videoId } = req.body || {};
+
+  if (typeof profileId !== 'string' || !PROFILE_ID_PATTERN.test(profileId)) {
+    return res.status(400).json({ error: 'Perfil inválido' });
+  }
+  if (typeof word !== 'string' || !word.trim()) {
+    return res.status(400).json({ error: 'Falta la palabra' });
+  }
+  if (typeof videoId !== 'string' || !VIDEO_ID_PATTERN.test(videoId)) {
+    return res.status(400).json({ error: 'Video inválido' });
+  }
+
+  const normalizedWord = normalizeWord(word);
+
+  try {
+    const blockedIds = await getBlockedVideoIds(profileId, targetLang, normalizedWord);
+    blockedIds.add(videoId);
+    await setCachedValue(
+      'blocked',
+      getBlockedKey(profileId, targetLang, normalizedWord),
+      [...blockedIds],
+      { ttlMs: BLOCKED_TTL_MS, maxEntries: BLOCKED_MAX_ENTRIES }
+    );
+
+    await updateCachedValue('searches', `${targetLang}:${normalizedWord}`, (cached) => (
+      cached?.status === 200 && Array.isArray(cached.body)
+        ? { ...cached, body: cached.body.filter((clip) => clip.videoId !== videoId) }
+        : cached
+    ));
+
+    console.log(`[Server] Video ${videoId} bloqueado para "${normalizedWord}" (${targetLang}) en perfil ${profileId}`);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('[Server] Error en /api/clips/block:', err);
+    return res.status(500).json({ error: 'No se pudo eliminar el video' });
   }
 });
 

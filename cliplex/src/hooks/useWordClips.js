@@ -356,7 +356,8 @@ export const SAMPLE_DATABASE = {
 
 export default function useWordClips(
   targetLang,
-  uiLang
+  uiLang,
+  profileId
 ) {
   const [wordLists, setWordLists] = useState({});
   const [isLoading, setIsLoading] = useState(false);
@@ -383,7 +384,7 @@ export default function useWordClips(
     setError('');
 
     try {
-      const clips = await getClips({ word, targetLang, uiLang, signal });
+      const clips = await getClips({ word, targetLang, uiLang, profileId, signal });
       const playableClips = clips.filter((clip) => /^[\w-]{11}$/.test(clip.videoId || ''));
       if (playableClips.length === 0) {
         throw new Error(`No se encontraron videos reproducibles para "${word}".`);
@@ -399,7 +400,7 @@ export default function useWordClips(
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [setWordList, targetLang, uiLang]);
+  }, [profileId, setWordList, targetLang, uiLang]);
 
   return { wordList, setWordList, isLoading, error, loadWordClips };
 }

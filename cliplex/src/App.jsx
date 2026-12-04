@@ -4,16 +4,18 @@ import BottomNav from './components/layout/BottomNav.jsx';
 import FrictionView from './components/friction/FrictionView.jsx';
 import ImportView from './components/import/ImportView.jsx';
 import WordModal from './components/modals/WordModal.jsx';
+import ProfileGate from './components/profile/ProfileGate.jsx';
 import ProfileView from './components/profile/ProfileView.jsx';
 import ReelsFeed from './components/reels/ReelsFeed.jsx';
 import SrsView from './components/srs/SrsView.jsx';
 import VaultView from './components/vault/VaultView.jsx';
 import { UI_TRANSLATIONS } from './config/translations.js';
 import { LANGUAGES } from './config/languages.js';
+import useBlockedVideos from './hooks/useBlockedVideos.js';
 import useVault from './hooks/useVault.js';
 import useProfileSettings from './hooks/useProfileSettings.js';
 import useWordClips from './hooks/useWordClips.js';
-import { evaluateSentence, fetchWordClips, importVideo } from './services/apiClient.js';
+import { blockClip, evaluateSentence, fetchWordClips, importVideo } from './services/apiClient.js';
 
 const EMPTY_VAULT = [];
 const PRACTICE_EXAMPLES = {
@@ -49,6 +51,9 @@ function shuffleClips(clips) {
 }
 
 export default function App() {
+  // Siempre se pide elegir perfil al abrir la app.
+  const [hasChosenProfile, setHasChosenProfile] = useState(false);
+  const [clipRemovalError, setClipRemovalError] = useState('');
   const [uiLang, setUiLang] = useState('es');
   const [targetLang, setTargetLang] = useState('en');
   const [vaultLanguage, setVaultLanguage] = useState('en');
@@ -93,9 +98,19 @@ export default function App() {
   );
   const { wordList, isLoading, error: clipsError, loadWordClips } = useWordClips(
     targetLang,
-    uiLang
+    uiLang,
+    activeProfileId
   );
-  const { vaults, toggleVault, addWord, removeWord, isWordInVault, rateRecall, storageError } = useVault();
+  const {
+    vaults,
+    toggleVault,
+    addWord,
+    removeWord,
+    isWordInVault,
+    rateRecall,
+    storageError
+  } = useVault(activeProfileId, profiles[0]?.id);
+  const { isVideoBlocked, blockVideo } = useBlockedVideos(activeProfileId);
   const vaultWords = vaults[vaultLanguage] || EMPTY_VAULT;
   const translations = UI_TRANSLATIONS[uiLang] || UI_TRANSLATIONS.es;
 
@@ -110,9 +125,19 @@ export default function App() {
   };
 
   const currentWord = wordList[activeWordIndex];
+  const currentWordText = currentWord?.word;
+  const currentWordRawClips = currentWord?.clips;
   const currentWordClips = useMemo(
-    () => currentWord?.clips || [],
-    [currentWord?.clips]
+    () => (currentWordRawClips || []).filter(
+      (clip) => !isVideoBlocked(clip.videoId, currentWordText, targetLang)
+    ),
+    [currentWordRawClips, currentWordText, isVideoBlocked, targetLang]
+  );
+  const visibleMixedClips = useMemo(
+    () => mixedClips.filter(
+      (clip) => !isVideoBlocked(clip.videoId, clip.keyword, clip.feedLang || targetLang)
+    ),
+    [isVideoBlocked, mixedClips, targetLang]
   );
   const currentClip = currentWordClips[activeClipIndex] || currentWordClips[0];
   const reportActiveFeedIndex = useCallback((index) => {
@@ -121,25 +146,29 @@ export default function App() {
   const practiceWords = [...new Set([
     ...wordList.map((item) => item.word),
     ...vaultWords.map((item) => item.word),
-    ...mixedClips.map((item) => item.keyword)
+    ...visibleMixedClips.map((item) => item.keyword)
   ].filter(Boolean))];
   const practiceWord = practiceWords.includes(selectedPracticeWord)
     ? selectedPracticeWord
     : currentWord?.word || practiceWords[0] || '';
-  const practiceClips = [...currentWordClips, ...mixedClips];
+  const practiceClips = [...currentWordClips, ...visibleMixedClips];
   const exampleClip = practiceClips.find((item) => sentenceContainsWord(item.targetSentence, practiceWord));
   const exampleSentence = exampleClip?.targetSentence
     || PRACTICE_EXAMPLES[targetLang]?.(practiceWord)
     || PRACTICE_EXAMPLES.en(practiceWord);
 
   useEffect(() => {
-    if (!currentWord?.word || (vaultWords.length > 0 && targetLang === vaultLanguage)) {
+    if (
+      !hasChosenProfile
+      || !currentWord?.word
+      || (vaultWords.length > 0 && targetLang === vaultLanguage)
+    ) {
       return undefined;
     }
     const controller = new AbortController();
     loadWordClips(currentWord.word, controller.signal);
     return () => controller.abort();
-  }, [currentWord?.word, loadWordClips, targetLang, vaultLanguage, vaultWords.length]);
+  }, [currentWord?.word, hasChosenProfile, loadWordClips, targetLang, vaultLanguage, vaultWords.length]);
 
   function playClipAudio(textToSpeak, langCode = targetLang, speed = playbackSpeed, muteWord = false) {
     if (!('speechSynthesis' in window)) {
@@ -232,10 +261,17 @@ export default function App() {
     try {
       const vocabulary = vaults[language] || [];
       const results = await Promise.allSettled(words.map(async (word) => {
-        const clips = await fetchWordClips({ word, targetLang: language, uiLang });
+        const clips = await fetchWordClips({
+          word,
+          targetLang: language,
+          uiLang,
+          profileId: activeProfileId
+        });
         const wordEntry = vocabulary.find((item) => item.word.toLowerCase() === word.toLowerCase());
         const shuffledClips = shuffleClips(
-          clips.map((clip) => ({ ...clip, keyword: word, vocabularyWord: wordEntry }))
+          clips
+            .filter((clip) => !isVideoBlocked(clip.videoId, word, language))
+            .map((clip) => ({ ...clip, keyword: word, feedLang: language, vocabularyWord: wordEntry }))
         );
         setMixedClips((current) => {
           const prefixEnd = Math.min(activeFeedIndexRef.current + 1, current.length);
@@ -278,14 +314,15 @@ export default function App() {
       activeVaultSearchCount.current -= 1;
       setIsSearchingVault(activeVaultSearchCount.current > 0);
     }
-  }, [currentWordClips, uiLang, vaults]);
+  }, [activeProfileId, currentWordClips, isVideoBlocked, uiLang, vaults]);
 
   useEffect(() => {
+    if (!hasChosenProfile) return;
     const newWords = vaultWords
       .map((item) => item.word?.trim())
       .filter(Boolean)
       .filter((word) => {
-        const key = `${vaultLanguage}:${word.toLocaleLowerCase()}`;
+        const key = `${activeProfileId}:${vaultLanguage}:${word.toLocaleLowerCase()}`;
         if (autoSearchedVaultWords.current.has(key)) return false;
         autoSearchedVaultWords.current.add(key);
         return true;
@@ -293,7 +330,21 @@ export default function App() {
     if (newWords.length) {
       searchAndMixVaultClips(vaultLanguage, newWords, { activateFeed: false });
     }
-  }, [searchAndMixVaultClips, vaultLanguage, vaultWords]);
+  }, [activeProfileId, hasChosenProfile, searchAndMixVaultClips, vaultLanguage, vaultWords]);
+
+  async function handleRemoveClip(clip, word) {
+    if (!clip?.videoId || !word) return;
+    const language = clip.feedLang || targetLang;
+    setClipRemovalError('');
+    // Se oculta de inmediato en este perfil aunque el servidor no responda.
+    blockVideo(clip.videoId, word, language);
+    try {
+      await blockClip({ profileId: activeProfileId, word, targetLang: language, videoId: clip.videoId });
+    } catch (error) {
+      console.error('Could not remove the clip on the server:', error);
+      setClipRemovalError('El video se ocultó en este dispositivo, pero no se pudo eliminar de la caché del servidor.');
+    }
+  }
 
   async function processImportedLink() {
     if (!importUrl.trim()) return;
@@ -349,6 +400,8 @@ export default function App() {
     const nextProfile = profiles.find((profile) => profile.id === profileId);
     if (!nextProfile) return;
     selectProfile(profileId);
+    setHasChosenProfile(true);
+    setClipRemovalError('');
     const nextLanguage = nextProfile.settings.learningLanguages.includes(targetLang)
       ? targetLang
       : nextProfile.settings.learningLanguages[0];
@@ -358,6 +411,14 @@ export default function App() {
     setVaultLanguage(nextLanguage);
   }
 
+  function handleProfileCreate(name) {
+    createProfile(name);
+    setHasChosenProfile(true);
+    setClipRemovalError('');
+    resetDeck();
+    setMixedClips([]);
+  }
+
   const fallbackMeaning = selectedWordModal
     ? currentWord?.dictionaryMeaning?.[uiLang] || currentWord?.dictionaryMeaning?.es || ''
     : '';
@@ -365,148 +426,156 @@ export default function App() {
   return (
     <div className="w-full min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center antialiased">
       <div className="w-full h-screen sm:h-[880px] sm:max-w-[420px] sm:rounded-[3rem] sm:border-[8px] sm:border-slate-800 sm:shadow-[0_0_50px_rgba(0,0,0,0.8)] bg-black flex flex-col overflow-hidden relative">
-        <Header
-          title={translations.appTitle}
-          targetLang={targetLang}
-          uiLang={uiLang}
-          availableLanguages={availableLanguages}
-          onTargetLanguageChange={(language) => {
-            resetDeck();
-            setMixedClips([]);
-            setTargetLang(language);
-            setVaultLanguage(language);
-          }}
-          onUiLanguageChange={setUiLang}
-        />
-        <main className="flex-1 relative overflow-hidden flex flex-col bg-slate-950">
-          {(clipsError || storageError || profileStorageError || vaultSearchError) && (
-            <p role="alert" className="absolute top-2 left-2 right-2 z-40 rounded-xl bg-rose-950/90 p-2 text-[10px] text-rose-200">
-              {vaultSearchError || clipsError || storageError || profileStorageError}
-            </p>
-          )}
-          {activeTab === 'immersion' && (
-            <ReelsFeed
-              word={currentWord ? { ...currentWord, clips: currentWordClips } : currentWord}
-              clip={currentClip}
-              feedClips={mixedClips.length ? mixedClips : undefined}
-              onActiveIndexChange={reportActiveFeedIndex}
-              activeProfileId={activeProfileId}
-              isLoading={isSearchingVault || (isLoading && mixedClips.length === 0)}
-              clipIndex={activeClipIndex}
-              playbackSpeed={playbackSpeed}
-              isPlaying={isPlaying}
-              isSaved={currentWord ? isWordInVault(currentWord.word, targetLang) : false}
-              hideTranslation={hideTranslation}
+        {!hasChosenProfile ? (
+          <ProfileGate
+            profiles={profiles}
+            lastProfileId={activeProfileId}
+            onSelectProfile={handleProfileSelect}
+            onCreateProfile={handleProfileCreate}
+          />
+        ) : (
+          <>
+            <Header
+              title={translations.appTitle}
+              targetLang={targetLang}
               uiLang={uiLang}
-              translations={translations}
-              onSetPlaybackSpeed={setPlaybackSpeed}
-              onPlaySentence={(sentence) => playClipAudio(sentence)}
-              onPlayWord={() => playClipAudio(currentWord?.word, targetLang, 0.9)}
-              onToggleVault={() => currentWord && toggleVault(currentWord, targetLang)}
-              onToggleTranslation={() => setHideTranslation((hidden) => !hidden)}
-              onSelectWord={(selection) => setSelectedWordModal({ ...selection, targetLang })}
-              onNextClip={goToNextClip}
-            />
-          )}
-          {activeTab === 'friction' && (
-            <FrictionView
-              word={practiceWord ? { word: practiceWord } : null}
-              wordOptions={practiceWords}
-              exampleSentence={exampleSentence}
-              onWordChange={(nextWord) => {
-                setSelectedPracticeWord(nextWord);
-                setClozeInput('');
-                setClozeFeedback(null);
-                setUserSentence('');
-                setAiEvaluation(null);
-                setFrictionError('');
-                setEvaluationError('');
-              }}
-              onPlaySentence={() => playClipAudio(exampleSentence, targetLang)}
-              onPlayWord={() => playClipAudio(practiceWord, targetLang, 0.9)}
-              translations={translations}
-              clozeInput={clozeInput}
-              clozeFeedback={clozeFeedback}
-              onVoiceInput={handleVoiceInput}
-              isListeningSpeech={isListeningSpeech}
-              userSentence={userSentence}
-              onUserSentence={setUserSentence}
-              onEvaluate={evaluateSentenceWithAI}
-              isEvaluating={isEvaluatingSentence}
-              evaluation={aiEvaluation}
-              speechError={frictionError}
-              evaluationError={evaluationError}
-            />
-          )}
-          {activeTab === 'srs' && (
-            <SrsView
-              word={currentWord}
-              clip={currentClip}
-              translations={translations}
-              uiLang={uiLang}
-              revealed={srsRevealed}
-              onReveal={() => setSrsRevealed(true)}
-              onRate={rateCurrentRecall}
-              onPlay={() => playClipAudio(currentClip?.targetSentence)}
-            />
-          )}
-          {activeTab === 'vault' && (
-            <VaultView
-              words={vaultWords}
-              languages={LANGUAGES}
-              targetLang={vaultLanguage}
-              uiLang={uiLang}
-              translations={translations}
-              onAdd={addWord}
-              onLanguageChange={setVaultLanguage}
-              onSearchAndMix={searchAndMixVaultClips}
-              isSearching={isSearchingVault}
-              onRemove={(word) => removeWord(word.word, vaultLanguage)}
-            />
-          )}
-          {activeTab === 'import' && (
-            <ImportView
-              translations={translations}
-              importUrl={importUrl}
-              onUrlChange={setImportUrl}
-              onImport={processImportedLink}
-              isLoading={isProcessingImport}
-              lesson={importedLesson}
-              error={importError}
-            />
-          )}
-          {activeTab === 'profile' && (
-            <ProfileView
-              profiles={profiles}
-              activeProfileId={activeProfileId}
-              settings={profileSettings}
-              onSelectProfile={handleProfileSelect}
-              onCreateProfile={(name) => {
-                createProfile(name);
+              availableLanguages={availableLanguages}
+              onTargetLanguageChange={(language) => {
                 resetDeck();
                 setMixedClips([]);
+                setTargetLang(language);
+                setVaultLanguage(language);
               }}
-              onUpdate={handleProfileSettingsUpdate}
+              onUiLanguageChange={setUiLang}
             />
-          )}
-        </main>
-        <WordModal
-          selection={selectedWordModal}
-          uiLang={uiLang}
-          translations={translations}
-          fallbackMeaning={fallbackMeaning}
-          onClose={() => setSelectedWordModal(null)}
-          onPlay={() => playClipAudio(selectedWordModal?.word)}
-          onSave={() => {
-            toggleVault({
-              word: selectedWordModal?.word,
-              phonetic: '/native/',
-              dictionaryMeaning: fallbackMeaning ? { [uiLang]: fallbackMeaning } : {}
-            }, selectedWordModal?.targetLang || targetLang);
-            setSelectedWordModal(null);
-          }}
-        />
-        <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} translations={translations} />
+            <main className="flex-1 relative overflow-hidden flex flex-col bg-slate-950">
+              {(clipRemovalError || clipsError || storageError || profileStorageError || vaultSearchError) && (
+                <p role="alert" className="absolute top-2 left-2 right-2 z-40 rounded-xl bg-rose-950/90 p-2 text-[10px] text-rose-200">
+                  {clipRemovalError || vaultSearchError || clipsError || storageError || profileStorageError}
+                </p>
+              )}
+              {activeTab === 'immersion' && (
+                <ReelsFeed
+                  word={currentWord ? { ...currentWord, clips: currentWordClips } : currentWord}
+                  clip={currentClip}
+                  feedClips={visibleMixedClips.length ? visibleMixedClips : undefined}
+                  onActiveIndexChange={reportActiveFeedIndex}
+                  activeProfileId={activeProfileId}
+                  isLoading={isSearchingVault || (isLoading && visibleMixedClips.length === 0)}
+                  clipIndex={activeClipIndex}
+                  playbackSpeed={playbackSpeed}
+                  isPlaying={isPlaying}
+                  isSaved={currentWord ? isWordInVault(currentWord.word, targetLang) : false}
+                  hideTranslation={hideTranslation}
+                  uiLang={uiLang}
+                  translations={translations}
+                  onSetPlaybackSpeed={setPlaybackSpeed}
+                  onPlaySentence={(sentence) => playClipAudio(sentence)}
+                  onPlayWord={() => playClipAudio(currentWord?.word, targetLang, 0.9)}
+                  onToggleVault={() => currentWord && toggleVault(currentWord, targetLang)}
+                  onToggleTranslation={() => setHideTranslation((hidden) => !hidden)}
+                  onSelectWord={(selection) => setSelectedWordModal({ ...selection, targetLang })}
+                  onNextClip={goToNextClip}
+                  onRemoveClip={handleRemoveClip}
+                />
+              )}
+              {activeTab === 'friction' && (
+                <FrictionView
+                  word={practiceWord ? { word: practiceWord } : null}
+                  wordOptions={practiceWords}
+                  exampleSentence={exampleSentence}
+                  onWordChange={(nextWord) => {
+                    setSelectedPracticeWord(nextWord);
+                    setClozeInput('');
+                    setClozeFeedback(null);
+                    setUserSentence('');
+                    setAiEvaluation(null);
+                    setFrictionError('');
+                    setEvaluationError('');
+                  }}
+                  onPlaySentence={() => playClipAudio(exampleSentence, targetLang)}
+                  onPlayWord={() => playClipAudio(practiceWord, targetLang, 0.9)}
+                  translations={translations}
+                  clozeInput={clozeInput}
+                  clozeFeedback={clozeFeedback}
+                  onVoiceInput={handleVoiceInput}
+                  isListeningSpeech={isListeningSpeech}
+                  userSentence={userSentence}
+                  onUserSentence={setUserSentence}
+                  onEvaluate={evaluateSentenceWithAI}
+                  isEvaluating={isEvaluatingSentence}
+                  evaluation={aiEvaluation}
+                  speechError={frictionError}
+                  evaluationError={evaluationError}
+                />
+              )}
+              {activeTab === 'srs' && (
+                <SrsView
+                  word={currentWord}
+                  clip={currentClip}
+                  translations={translations}
+                  uiLang={uiLang}
+                  revealed={srsRevealed}
+                  onReveal={() => setSrsRevealed(true)}
+                  onRate={rateCurrentRecall}
+                  onPlay={() => playClipAudio(currentClip?.targetSentence)}
+                />
+              )}
+              {activeTab === 'vault' && (
+                <VaultView
+                  words={vaultWords}
+                  languages={LANGUAGES}
+                  targetLang={vaultLanguage}
+                  uiLang={uiLang}
+                  translations={translations}
+                  onAdd={addWord}
+                  onLanguageChange={setVaultLanguage}
+                  onSearchAndMix={searchAndMixVaultClips}
+                  isSearching={isSearchingVault}
+                  onRemove={(word) => removeWord(word.word, vaultLanguage)}
+                />
+              )}
+              {activeTab === 'import' && (
+                <ImportView
+                  translations={translations}
+                  importUrl={importUrl}
+                  onUrlChange={setImportUrl}
+                  onImport={processImportedLink}
+                  isLoading={isProcessingImport}
+                  lesson={importedLesson}
+                  error={importError}
+                />
+              )}
+              {activeTab === 'profile' && (
+                <ProfileView
+                  profiles={profiles}
+                  activeProfileId={activeProfileId}
+                  settings={profileSettings}
+                  onSelectProfile={handleProfileSelect}
+                  onCreateProfile={handleProfileCreate}
+                  onUpdate={handleProfileSettingsUpdate}
+                />
+              )}
+            </main>
+            <WordModal
+              selection={selectedWordModal}
+              uiLang={uiLang}
+              translations={translations}
+              fallbackMeaning={fallbackMeaning}
+              onClose={() => setSelectedWordModal(null)}
+              onPlay={() => playClipAudio(selectedWordModal?.word)}
+              onSave={() => {
+                toggleVault({
+                  word: selectedWordModal?.word,
+                  phonetic: '/native/',
+                  dictionaryMeaning: fallbackMeaning ? { [uiLang]: fallbackMeaning } : {}
+                }, selectedWordModal?.targetLang || targetLang);
+                setSelectedWordModal(null);
+              }}
+            />
+            <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} translations={translations} />
+          </>
+        )}
       </div>
     </div>
   );

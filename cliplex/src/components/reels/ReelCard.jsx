@@ -17,13 +17,13 @@ export default function ReelCard({
   shouldMountPlayer = true,
   hideTranslation = false,
   onWordTap,
+  onRemove,
 }) {
   const playerRef = useRef(null);
   const isPlayerReadyRef = useRef(false);
 
   const [isPlayerReady, setIsPlayerReady] = useState(false);
   const [playerReadyVersion, setPlayerReadyVersion] = useState(0);
-  const [pauseIndicator, setPauseIndicator] = useState('hidden');
   const [playbackRate, setPlaybackRate] = useState(1);
   // 'height' = llena el alto y recorta horizontales | 'width' = ajusta al ancho sin recortar
   const [fitMode, setFitMode] = useState('height');
@@ -111,15 +111,35 @@ export default function ReelCard({
       const state = player.getPlayerState();
       if (state === 1 || state === 3) {
         player.pauseVideo();
-        setPauseIndicator('visible');
       } else {
-        setPauseIndicator('hidden');
         player.playVideo();
       }
     } catch {
-      setPauseIndicator('hidden');
+      // Ignora errores transitorios del reproductor
     }
   };
+
+  const pausePlayer = () => {
+    const player = getMountedPlayer(playerRef.current, isPlayerReadyRef.current);
+    try {
+      player?.pauseVideo();
+    } catch {
+      // Ignora errores transitorios del reproductor
+    }
+  };
+
+  const handleRemove = () => {
+    const confirmed = window.confirm(
+      `¿Eliminar este video? No volverá a aparecer para "${keyword}" en este perfil.`
+    );
+    if (!confirmed) return;
+    pausePlayer();
+    onRemove?.();
+  };
+
+  const youtubeUrl = clip?.videoId
+    ? `https://www.youtube.com/watch?v=${clip.videoId}${clip.startSec ? `&t=${Math.floor(clip.startSec)}s` : ''}`
+    : null;
 
   const handleScreenClick = (event) => {
     if (event.target.closest('button, a, input, select, textarea, [data-no-playback-toggle]')) return;
@@ -172,16 +192,12 @@ export default function ReelCard({
                 setPlayerReadyVersion((version) => version + 1);
               }}
               onStateChange={(e) => {
-                  if (!getMountedPlayer(e.target, isPlayerReadyRef.current)) return;
-                if (e.data === 1) {
-                  setPauseIndicator('hidden');
-                }
+                if (!getMountedPlayer(e.target, isPlayerReadyRef.current)) return;
                 if (e.data === 0 && isActive) {
                   e.target.seekTo(clip.startSec || 0, true);
                   e.target.playVideo();
                 }
               }}
-              onError={() => setPauseIndicator('hidden')}
             />
           </div>
         ) : (
@@ -203,19 +219,6 @@ export default function ReelCard({
           <p className="text-xs text-slate-500 mt-1">
             Revisa los logs de tu terminal de backend para ver qué devolvió YouTube.
           </p>
-        </div>
-      )}
-
-      {clip?.videoId && shouldMountPlayer && isPlayerReady && pauseIndicator !== 'hidden' && isActive && (
-        <div
-          aria-label="Video pausado"
-          className={`pointer-events-none absolute left-1/2 top-1/2 z-30 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white shadow-lg backdrop-blur-sm transition-opacity duration-200 ${
-            pauseIndicator === 'visible' ? 'opacity-100' : 'opacity-0'
-          }`}
-        >
-          <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4 fill-current">
-            <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
-          </svg>
         </div>
       )}
 
@@ -270,6 +273,38 @@ export default function ReelCard({
           </div>
         </div>
       </div>
+
+      {/* Acciones del video: abrir en YouTube y eliminar */}
+      {clip?.videoId && (
+        <div className="absolute right-3 top-14 z-20 flex flex-col gap-2">
+          <a
+            href={youtubeUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={pausePlayer}
+            aria-label="Abrir en YouTube"
+            title="Abrir en YouTube"
+            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-black/70 text-white backdrop-blur-md transition-colors hover:bg-red-600"
+          >
+            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 fill-current">
+              <path d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12a26 26 0 0 0 .4 4.8 2.5 2.5 0 0 0 1.8 1.8C5.8 19 12 19 12 19s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8A26 26 0 0 0 22 12a26 26 0 0 0-.4-4.8ZM10 15V9l5.2 3L10 15Z" />
+            </svg>
+          </a>
+          {onRemove && (
+            <button
+              type="button"
+              onClick={handleRemove}
+              aria-label="Eliminar video"
+              title="Eliminar video (no volver a mostrarlo)"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-black/70 text-white backdrop-blur-md transition-colors hover:bg-rose-600"
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 fill-none stroke-current" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
+              </svg>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Subtítulos interactivos */}
       {clip?.targetSentence && (
