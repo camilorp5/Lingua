@@ -16,6 +16,7 @@
 // y después vuelve a buscar y descargar.
 import 'dotenv/config';
 import { findClipsForWord, purgeCachedWord } from '../services/youtubeService.js';
+import { getWordVariants } from '../services/wordVariants.js';
 import { resolveAppLanguage } from '../services/languagePolicy.js';
 import { purgeSearchCacheForWord } from '../cache/searchCache.js';
 
@@ -118,7 +119,12 @@ for (const word of options.words) {
       if (options.dryRun) continue;
     }
     const clips = await findClipsForWord(word, lang);
-    console.log(`✓ "${word}" (${lang}): ${clips.length} clips disponibles en Qdrant.`);
+    const { variants, partOfSpeech } = await getWordVariants(word, lang);
+    const variantClips = clips.filter((clip) => clip.matchType === 'variant').length;
+    const variantInfo = variants.length
+      ? ` (${partOfSpeech}; variantes: ${variants.join(', ')}; ${variantClips} clips por variante)`
+      : '';
+    console.log(`✓ "${word}" (${lang}): ${clips.length} clips disponibles en Qdrant${variantInfo}.`);
   } catch (error) {
     failures += 1;
     console.error(`✗ "${word}" (${lang}): ${error.message}`);

@@ -370,6 +370,7 @@ export default function ReelCard({
         <TranscriptLyrics
           lines={lines}
           keyword={keyword}
+          keywordForms={clip?.keywordForms}
           activeIndex={activeLineIndex}
           isActive={isActive}
           translation={clip?.translation}

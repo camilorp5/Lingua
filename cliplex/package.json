@@ -10,7 +10,8 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "warm-cache": "node server/scripts/warmCache.js"
+    "warm-cache": "node server/scripts/warmCache.js",
+    "test": "node --test \"server/tests/**/*.test.js\""
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

@@ -1,0 +1,317 @@
+// Cliente de Groq (API compatible con OpenAI) para respuestas JSON estructuradas.
+// https://console.groq.com/docs/structured-outputs
+
+const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
+const DEFAULT_MODEL = 'llama-3.3-70b-versatile';
+const REQUEST_TIMEOUT_MS = 20_000;
+// Un 429 con `retry-after` corto se reintenta una vez; si la espera es mayor, se informa al llamador.
+const MAX_RATE_LIMIT_WAIT_MS = 5_000;
+// Una respuesta con JSON inválido o que no cumple el esquema se reintenta una vez.
+const MAX_INVALID_JSON_RETRIES = 1;
+
+// Modelos de Groq con `response_format: json_schema`. El resto (incluido el modelo por defecto)
+// usa JSON Object Mode con el esquema en las instrucciones; en ambos casos se valida localmente.
+const JSON_SCHEMA_MODELS = new Set([
+  'openai/gpt-oss-20b',
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-safeguard-20b',
+  'qwen/qwen3.8-27b',
+  'meta-models/muse-spark-open'
+]);
+
+export function getGroqModel() {
+  return process.env.GROQ_MODEL?.trim() || DEFAULT_MODEL;
+}
+
+export function isGroqConfigured() {
+  return Boolean(process.env.GROQ_API_KEY);
+}
+
+function createError(message, status, extra = {}) {
+  return Object.assign(new Error(message), { status }, extra);
+}
+
+function delay(milliseconds) {
+  return new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
+}
+
+function parseRetryAfterMs(response) {
+  const seconds = Number.parseFloat(response.headers.get('retry-after') || '');
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds * 1000) : null;
+}
+
+// Valida el subconjunto de JSON Schema que usan estos esquemas
+// (object, array, string, number, boolean, enum, required). Devuelve el primer error o null.
+export function validateAgainstSchema(value, schema, path = 'respuesta') {
+  switch (schema.type) {
+    case 'object': {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return `${path} debe ser un objeto`;
+      for (const key of schema.required || []) {
+        if (!(key in value)) return `${path}.${key} es obligatorio`;
+      }
+      for (const [key, propertySchema] of Object.entries(schema.properties || {})) {
+        if (value[key] === undefined) continue;
+        const error = validateAgainstSchema(value[key], propertySchema, `${path}.${key}`);
+        if (error) return error;
+      }
+      return null;
+    }
+    case 'array':
+      if (!Array.isArray(value)) return `${path} debe ser una lista`;
+      for (let index = 0; index < value.length; index += 1) {
+        const error = validateAgainstSchema(value[index], schema.items, `${path}[${index}]`);
+        if (error) return error;
+      }
+      return null;
+    case 'string':
+      if (typeof value !== 'string') return `${path} debe ser texto`;
+      if (schema.enum && !schema.enum.includes(value)) return `${path} debe ser uno de: ${schema.enum.join(', ')}`;
+      return null;
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value) ? null : `${path} debe ser un número`;
+    case 'boolean':
+      return typeof value === 'boolean' ? null : `${path} debe ser verdadero o falso`;
+    default:
+      return null;
+  }
+}
+
+function parseJsonContent(content) {
+  // Por si el modelo envuelve el JSON en un bloque ```json ... ```.
+  const text = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  return JSON.parse(text);
+}
+
+function buildRequestBody(prompt, responseSchema, schemaName, temperature, model) {
+  const useJsonSchema = JSON_SCHEMA_MODELS.has(model);
+  const systemPrompt = useJsonSchema
+    ? 'Respond only with JSON that matches the provided schema.'
+    : `Respond only with a single valid JSON object, with no text before or after it, that conforms to this JSON Schema:\n${JSON.stringify(responseSchema)}`;
+
+  return {
+    model,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: prompt }
+    ],
+    response_format: useJsonSchema
+      ? { type: 'json_schema', json_schema: { name: schemaName, schema: responseSchema, strict: false } }
+      : { type: 'json_object' },
+    ...(temperature === undefined ? {} : { temperature })
+  };
+}
+
+async function generateJson(prompt, responseSchema, { temperature, schemaName = 'response' } = {}) {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) {
+    throw createError('Groq is not configured. Set GROQ_API_KEY in the server environment.', 503);
+  }
+
+  const model = getGroqModel();
+  const body = JSON.stringify(buildRequestBody(prompt, responseSchema, schemaName, temperature, model));
+  let rateLimitRetried = false;
+  let invalidJsonRetries = 0;
+
+  for (;;) {
+    let response;
+    try {
+      response = await fetch(GROQ_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        body,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      });
+    } catch (cause) {
+      const timedOut = cause?.name === 'TimeoutError';
+      throw createError(timedOut ? 'Groq did not respond in time.' : `Could not reach Groq: ${cause.message}`, timedOut ? 504 : 502, { cause });
+    }
+    const data = await response.json().catch(() => null);
+
+    if (response.status === 429) {
+      const retryAfterMs = parseRetryAfterMs(response);
+      if (!rateLimitRetried && retryAfterMs !== null && retryAfterMs <= MAX_RATE_LIMIT_WAIT_MS) {
+        rateLimitRetried = true;
+        await delay(retryAfterMs);
+        continue;
+      }
+      throw createError(
+        `Groq rate limit reached${retryAfterMs === null ? '' : `; retry in ${Math.ceil(retryAfterMs / 1000)}s`}.`,
+        429,
+        { retryAfterMs: retryAfterMs ?? undefined }
+      );
+    }
+
+    // Groq devuelve 400 `json_validate_failed` cuando el modelo no logró generar JSON válido.
+    const invalidGeneration = response.status === 400
+      && (data?.error?.code === 'json_validate_failed' || /does not match the expected schema/i.test(data?.error?.message || ''));
+    if (invalidGeneration && invalidJsonRetries < MAX_INVALID_JSON_RETRIES) {
+      invalidJsonRetries += 1;
+      continue;
+    }
+    if (!response.ok) {
+      throw createError(data?.error?.message || `Groq request failed (${response.status}).`, 502);
+    }
+
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content !== 'string' || !content.trim()) {
+      throw createError('Groq returned an empty response.', 502);
+    }
+
+    let parsed;
+    let problem;
+    try {
+      parsed = parseJsonContent(content);
+      problem = validateAgainstSchema(parsed, responseSchema);
+    } catch (cause) {
+      problem = 'Groq returned invalid JSON.';
+      if (invalidJsonRetries >= MAX_INVALID_JSON_RETRIES) throw createError(problem, 502, { cause });
+    }
+    if (!problem) return parsed;
+    if (invalidJsonRetries >= MAX_INVALID_JSON_RETRIES) {
+      throw createError(`Groq returned JSON that does not match the schema: ${problem}.`, 502);
+    }
+    invalidJsonRetries += 1;
+  }
+}
+
+export async function translateText(text, targetLang, uiLang) {
+  const result = await generateJson(
+    `Translate this short subtitle into language ${uiLang}, keeping its meaning natural: ${text}`,
+    {
+      type: 'object',
+      properties: { translation: { type: 'string' } },
+      required: ['translation']
+    },
+    { schemaName: 'translation' }
+  );
+  return result.translation;
+}
+
+export function evaluateSentence({ sentence, word, targetLang, uiLang }) {
+  return generateJson(
+    `Act as a language tutor. The learner studies ${targetLang} and speaks ${uiLang}.
+Target word: "${word}"
+Learner sentence: "${sentence}"
+Return a naturalness score from 0 to 100, a brief explanation in ${uiLang}, and a natural alternative in ${targetLang}.`,
+    {
+      type: 'object',
+      properties: {
+        score: { type: 'number' },
+        feedback: { type: 'string' },
+        alternative: { type: 'string' }
+      },
+      required: ['score', 'feedback', 'alternative']
+    },
+    { schemaName: 'sentence_evaluation' }
+  );
+}
+
+export function explainWord({ word, sentenceContext, targetLang, uiLang }) {
+  return generateJson(
+    `Explain the word "${word}" as used in this context: "${sentenceContext}". It is from ${targetLang}; explain briefly in ${uiLang}.`,
+    {
+      type: 'object',
+      properties: { definition: { type: 'string' } },
+      required: ['definition']
+    },
+    { schemaName: 'word_explanation' }
+  );
+}
+
+export function buildLessonFromTranscript({ transcript, targetLang, uiLang }) {
+  return generateJson(
+    `Create a language-learning lesson from this video transcript in ${targetLang}. Translate the chosen sentence to ${uiLang}. Keep the exact sentence from the transcript.
+Transcript: "${transcript}"`,
+    {
+      type: 'object',
+      properties: {
+        keyword: { type: 'string' },
+        targetSentence: { type: 'string' },
+        translation: { type: 'string' },
+        slangNote: { type: 'string' }
+      },
+      required: ['keyword', 'targetSentence', 'translation', 'slangNote']
+    },
+    { schemaName: 'lesson' }
+  );
+}
+
+export function generateLearningClips({ word, targetLang, uiLang }) {
+  return generateJson(
+    `Generate three language-learning example clips for the word "${word}" in language ${targetLang}. Translate each sentence to ${uiLang}.`,
+    {
+      type: 'object',
+      properties: {
+        phonetic: { type: 'string' },
+        slangContext: { type: 'string' },
+        clips: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              creator: { type: 'string' },
+              accent: { type: 'string' },
+              contextName: { type: 'string' },
+              targetSentence: { type: 'string' },
+              translation: { type: 'string' }
+            },
+            required: ['creator', 'accent', 'contextName', 'targetSentence', 'translation']
+          }
+        }
+      },
+      required: ['clips']
+    },
+    { schemaName: 'learning_clips' }
+  );
+}
+
+const MORPHOLOGY_LANGUAGE_NAMES = {
+  en: 'English',
+  es: 'Spanish',
+  pt: 'Brazilian Portuguese (pt-BR)',
+  it: 'Italian',
+  de: 'German'
+};
+
+/**
+ * Clasifica la palabra y devuelve sus formas flexivas más frecuentes (sin validar).
+ * La validación y el límite de 3 se aplican en wordVariants.js.
+ */
+export function getInflectedForms({ word, lang }) {
+  const languageName = MORPHOLOGY_LANGUAGE_NAMES[lang] || lang;
+  return generateJson(
+    `You are a morphology assistant for a language-learning app that searches video subtitles.
+Language: ${languageName}
+Word or expression: "${word}"
+
+1. Classify the part of speech it most commonly has: verb, adjective, noun or other.
+2. Only if it is a verb (or a verbal expression), or an adjective/participle with real gender or number forms, list up to 5 inflected forms of THIS SAME lexeme, ordered from most to least frequent in everyday spoken ${languageName} (vlogs, conversations, interviews). If the input is a conjugated form, include its infinitive or base form.
+3. For nouns, proper nouns, adverbs, prepositions, conjunctions, interjections and any word that does not conjugate, set "inflects" to false and return an empty list. Never list plurals of nouns.
+4. Never include: the input itself, derived words or other lexemes that only share the root (different meaning), forms from other languages${lang === 'pt' ? ', or forms specific to European Portuguese (pt-PT)' : ''}.
+5. Set "ambiguous" to true for any form that is also a common, unrelated word with a different meaning (for example Portuguese "como" means both "I eat" and "as/like"; Spanish "vino" means both "came" and "wine").
+Write every form in lowercase, in standard orthography, exactly as it would appear in a subtitle.`,
+    {
+      type: 'object',
+      properties: {
+        partOfSpeech: { type: 'string', enum: ['verb', 'adjective', 'noun', 'other'] },
+        inflects: { type: 'boolean' },
+        forms: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              form: { type: 'string' },
+              ambiguous: { type: 'boolean' }
+            },
+            required: ['form', 'ambiguous']
+          }
+        }
+      },
+      required: ['partOfSpeech', 'inflects', 'forms']
+    },
+    { temperature: 0, schemaName: 'inflected_forms' }
+  );
+}

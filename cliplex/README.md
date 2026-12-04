@@ -1,6 +1,6 @@
 # ClipLex
 
-ClipLex is a React/Vite language-learning app with a small Express API for YouTube clips, transcripts, Gemini evaluation, and dictionary lookups.
+ClipLex is a React/Vite language-learning app with a small Express API for YouTube clips, transcripts, Groq-powered language helpers, and dictionary lookups.
 
 ## Structure
 
@@ -10,7 +10,7 @@ cliplex/
 ├── server/
 │   ├── index.js
 │   ├── services/
-│   │   ├── geminiService.js
+│   │   ├── groqService.js
 │   │   └── youtubeService.js
 │   └── cache/
 │       └── clipsCache.json
@@ -24,7 +24,7 @@ cliplex/
 
 ## Setup
 
-Install dependencies and copy `.env.example` to `.env`. Set `YOUTUBE_API_KEY`, `QDRANT_URL`, and `GEMINI_API_KEY` on the server. The server also requires the `yt-dlp` CLI and Node.js for YouTube subtitle extraction. Set `QDRANT_API_KEY` when required by your Qdrant instance, and optionally change `QDRANT_COLLECTION`; do not expose these credentials through `VITE_*` variables.
+Install dependencies and copy `.env.example` to `.env`. Set `YOUTUBE_API_KEY`, `QDRANT_URL`, and `GROQ_API_KEY` on the server (optionally `GROQ_MODEL`, default `llama-3.3-70b-versatile`). Groq is used to find inflected forms of searched words; without a key, searches match the exact word only. The server also requires the `yt-dlp` CLI and Node.js for YouTube subtitle extraction. Set `QDRANT_API_KEY` when required by your Qdrant instance, and optionally change `QDRANT_COLLECTION`; do not expose these credentials through `VITE_*` variables.
 
 ```sh
 npm install
@@ -42,7 +42,7 @@ Render service settings (Web Service, Node):
 - **Root Directory:** `cliplex`
 - **Build Command:** `npm ci && mkdir -p bin && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o bin/yt-dlp && chmod +x bin/yt-dlp`
 - **Start Command:** `npm run start:server`
-- **Environment:** `NODE_ENV=production`, `YOUTUBE_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` (optional), `GEMINI_API_KEY` (optional), `YOUTUBE_PROXY_URL` (recommended) and `YT_DLP_COOKIES_FILE` (optional, pointing to a Render Secret File). Render supplies `PORT`.
+- **Environment:** `NODE_ENV=production`, `YOUTUBE_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` (optional), `GROQ_API_KEY` (optional), `GROQ_MODEL` (optional), `YOUTUBE_PROXY_URL` (recommended) and `YT_DLP_COOKIES_FILE` (optional, pointing to a Render Secret File). Render supplies `PORT`.
 
 YouTube blocks transcript requests from datacenter IPs such as Render's. The YouTube Data API (search) is not affected; transcript downloads (`youtube-transcript` and `yt-dlp`) are. Set `YOUTUBE_PROXY_URL` to a residential proxy: only transcript requests use it. Transcripts are stored in Qdrant by video ID, so each video is downloaded once.
 

@@ -1,8 +1,8 @@
 import { deleteCachedValues } from './cacheStore.js';
 
 // Subir la versión invalida búsquedas guardadas con un formato de clip anterior
-// (v2: los clips incluyen `lines` con timestamps; v3: portugués solo de Brasil).
-const SEARCH_CACHE_VERSION = 'v3';
+// (v2: `lines` con timestamps; v3: portugués solo de Brasil; v4: variantes flexivas).
+const SEARCH_CACHE_VERSION = 'v4';
 
 export function normalizeSearchWord(word) {
   return word.trim().toLocaleLowerCase();

@@ -25,7 +25,11 @@ function normalizeClip(clip) {
     });
   }
 
-  return { ...clip, targetSentence, lines };
+  const keywordForms = Array.isArray(clip?.keywordForms)
+    ? clip.keywordForms.filter((form) => typeof form === 'string' && form.trim())
+    : undefined;
+
+  return { ...clip, targetSentence, lines, keywordForms };
 }
 
 export async function fetchWordClips({
@@ -189,7 +193,7 @@ export async function evaluateSentence({ word, sentence, targetLang, uiLang }) {
   }
 }
 
-export const evaluateSentenceWithGemini = evaluateSentence;
+export const evaluateSentenceWithGroq = evaluateSentence;
 
 export async function generateClips({ word, targetLang, uiLang }) {
   const res = await fetch(`${API_BASE_URL}/api/generate-clips`, {

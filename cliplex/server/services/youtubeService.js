@@ -16,6 +16,7 @@ import {
   isExcludedLanguageVariant,
   isLanguageMatch
 } from './languagePolicy.js';
+import { getWordVariants } from './wordVariants.js';
 
 const execFile = promisify(execFileCallback);
 const TRANSCRIPT_TIMEOUT_MS = 60_000;
@@ -78,15 +79,52 @@ function areWordVariantsEquivalent(left, right) {
     || (normalizedRight.endsWith('s') && normalizedRight.slice(0, -1) === normalizedLeft);
 }
 
-function createWordRegex(word) {
-  const normalized = normalizeWord(word);
-  const singular = normalized.endsWith('s') ? normalized.slice(0, -1) : normalized;
-  const escapedWord = singular.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapedWord}s?(?![\\p{L}\\p{N}_])`, 'u');
+// Coincidencia de palabra completa sin recortar raíces: la forma tal cual o con una -s final.
+// (Antes se quitaba la -s final, lo que hacía coincidir "is" con "i" o "mas" con "ma".)
+function createFormsRegex(forms) {
+  const alternatives = [...new Set(forms.map((form) => normalizeWord(form.trim())).filter(Boolean))]
+    .map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'))
+    .sort((left, right) => right.length - left.length);
+  return new RegExp(`(?<![\\p{L}\\p{N}_])(?:${alternatives.join('|')})s?(?![\\p{L}\\p{N}_])`, 'iu');
+}
+
+/**
+ * Buscador de la palabra y sus variantes flexivas (máx. 3, ver wordVariants.js).
+ * `exact` solo la palabra; `any` la palabra o cualquiera de sus variantes.
+ */
+function createWordMatcher(word, variants = []) {
+  return {
+    word,
+    variants,
+    forms: [word, ...variants],
+    exact: createFormsRegex([word]),
+    any: createFormsRegex([word, ...variants])
+  };
 }
 
 function transcriptContainsWord(text, regex) {
   return regex.test(normalizeSearchText(text));
+}
+
+// Primero busca la palabra exacta; si no aparece, la primera línea con una variante.
+function findWordMatch(transcript, matcher) {
+  const exactIndex = transcript.findIndex((line) => transcriptContainsWord(line.text, matcher.exact));
+  if (exactIndex !== -1) return { index: exactIndex, matchType: 'exact' };
+  if (!matcher.variants.length) return { index: -1, matchType: null };
+  const variantIndex = transcript.findIndex((line) => transcriptContainsWord(line.text, matcher.any));
+  return { index: variantIndex, matchType: variantIndex === -1 ? null : 'variant' };
+}
+
+function annotateClip(clip, matcher, matchType) {
+  return { ...clip, matchType, keywordForms: matcher.forms };
+}
+
+// Clips con la palabra exacta primero; dentro de cada grupo se mantiene el orden recibido.
+function prioritizeExactMatches(clips) {
+  return [
+    ...clips.filter((clip) => clip.matchType !== 'variant'),
+    ...clips.filter((clip) => clip.matchType === 'variant')
+  ];
 }
 
 function shuffleClips(clips) {
@@ -496,9 +534,8 @@ async function cacheTranscript(config, videoId, transcript, matches, metadata = 
   });
 }
 
-function createCachedClip(payload, word, transcript, storedMatch) {
-  const regex = createWordRegex(word);
-  const matchIndex = transcript.findIndex((line) => transcriptContainsWord(line.text, regex));
+function createCachedClip(payload, transcript, storedMatch, matcher) {
+  const { index: matchIndex, matchType } = findWordMatch(transcript, matcher);
   const computedWindow = matchIndex === -1 ? null : getMatchWindow(transcript, matchIndex);
   const hasStoredWindow = Number.isFinite(storedMatch?.startSec) && Number.isFinite(storedMatch?.endSec);
   const window = hasStoredWindow
@@ -510,12 +547,16 @@ function createCachedClip(payload, word, transcript, storedMatch) {
     : computedWindow;
   if (!window) return null;
 
-  return buildClip(payload, transcript, window);
+  return annotateClip(
+    buildClip(payload, transcript, window),
+    matcher,
+    storedMatch?.matchType || matchType || 'exact'
+  );
 }
 
 // Decide si un punto de Qdrant produce un clip para la palabra e idioma.
 // `message` se usa para los logs de diagnóstico.
-function evaluateCachedPoint(point, word, lang) {
+function evaluateCachedPoint(point, word, lang, matcher) {
   const payload = point.payload || {};
   if (typeof payload.videoId !== 'string') {
     return { status: 'invalid', message: `punto ${point.id}: descartado para "${word}"; falta videoId.` };
@@ -531,7 +572,7 @@ function evaluateCachedPoint(point, word, lang) {
     && typeof match.language === 'string'
     && match.language.split(/[-_]/)[0].toLowerCase() === lang.split(/[-_]/)[0].toLowerCase()
   ));
-  const containsWord = transcript.some((line) => transcriptContainsWord(line.text, createWordRegex(word)));
+  const containsWord = transcript.some((line) => transcriptContainsWord(line.text, matcher.any));
 
   // Compatibilidad: los puntos antiguos guardan solo `language: 'pt'` y se aceptan.
   // Los nuevos guardan además la pista real (`transcriptLanguage`) y se rechaza pt-PT.
@@ -565,7 +606,7 @@ function evaluateCachedPoint(point, word, lang) {
     };
   }
 
-  const clip = createCachedClip(payload, word, transcript, storedMatch);
+  const clip = createCachedClip(payload, transcript, storedMatch, matcher);
   return clip
     ? { status: 'clip', clip, payload, relatedToWord: true, message: `${payload.videoId}: clip recuperado para "${word}" desde Qdrant.` }
     : { status: 'no-match', payload, relatedToWord: hasWordMatch, message: `${payload.videoId}: transcripción guardada sin coincidencia para "${word}".` };
@@ -589,14 +630,14 @@ async function scrollQdrantPoints(config, onPage) {
   } while (offset !== undefined && offset !== null);
 }
 
-async function findCachedClipsForWord(word, lang) {
+async function findCachedClipsForWord(word, lang, matcher = createWordMatcher(word)) {
   const config = getQdrantConfig();
   await ensureQdrantCollection(config);
   const clips = new Map();
 
   await scrollQdrantPoints(config, (points) => {
     for (const point of points) {
-      const result = evaluateCachedPoint(point, word, lang);
+      const result = evaluateCachedPoint(point, word, lang, matcher);
       console.info(`[Transcript cache] ${result.message}`);
       if (result.clip) clips.set(`${result.clip.videoId}:${result.clip.startSec}`, result.clip);
       if (clips.size >= CLIP_RESULT_LIMIT) return true;
@@ -605,7 +646,7 @@ async function findCachedClipsForWord(word, lang) {
   });
 
   console.info(`[Diagnóstico caché] palabra="${word}" idioma=${lang} clipsRecuperados=${clips.size} límite=${CLIP_RESULT_LIMIT}.`);
-  return shuffleClips([...clips.values()]);
+  return prioritizeExactMatches(shuffleClips([...clips.values()]));
 }
 
 /**
@@ -617,11 +658,14 @@ async function findCachedClipsForWord(word, lang) {
 export async function purgeCachedWord(word, lang, { dryRun = false } = {}) {
   const config = getQdrantConfig();
   await ensureQdrantCollection(config);
+  // Mismas formas que la búsqueda: se borran los videos que darían clips por una variante.
+  const { variants } = await getWordVariants(word, lang);
+  const matcher = createWordMatcher(word, variants);
   const selected = [];
 
   await scrollQdrantPoints(config, (points) => {
     for (const point of points) {
-      const result = evaluateCachedPoint(point, word, lang);
+      const result = evaluateCachedPoint(point, word, lang, matcher);
       if (!result.relatedToWord) continue;
       const otherWords = (result.payload.matches || [])
         .filter((match) => !areWordVariantsEquivalent(match.word || '', word))
@@ -649,9 +693,9 @@ export async function purgeCachedWord(word, lang, { dryRun = false } = {}) {
   return selected;
 }
 
-async function getCachedFallback(word, lang) {
+async function getCachedFallback(word, lang, matcher) {
   try {
-    return await findCachedClipsForWord(word, lang);
+    return await findCachedClipsForWord(word, lang, matcher);
   } catch (error) {
     console.warn(`[Transcript cache] No se pudo buscar respaldo para "${word}": ${error.message}`);
     return [];
@@ -719,7 +763,7 @@ function filterEligibleCandidates(candidates, videoDetails, lang, word, source) 
   return { eligible, languageMismatchCount };
 }
 
-async function findLiveClipsForWord(word, lang = 'en') {
+async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatcher(word)) {
   const apiKey = process.env.YOUTUBE_API_KEY;
   if (!apiKey) {
     const error = new Error('Falta YOUTUBE_API_KEY en cliplex/.env.');
@@ -806,20 +850,22 @@ async function findLiveClipsForWord(word, lang = 'en') {
   }
 
   console.info(`[YouTube API] "${word}": pool final de ${candidates.length}; ${eligibleCandidates.length} videos aptos tras filtrar idioma.`);
-  if (eligibleCandidates.length === 0) {
+  // Sin candidatos para la palabra exacta aún se puede intentar con sus variantes.
+  if (eligibleCandidates.length === 0 && !matcher.variants.length) {
     const error = new Error(`YouTube no encontró videos con subtítulos compatibles en ${relevanceLanguage} para "${word}".`);
     error.status = 404;
     throw error;
   }
 
-  const regex = createWordRegex(word);
   const matchedClips = [];
   let transcriptAttempts = 0;
   let transcriptFailures = 0;
   let transcriptSuccesses = 0;
   let wordMismatchCount = 0;
   let skippedAtLimitCount = 0;
-  const qdrantConfig = eligibleCandidates.length > 0 ? getQdrantConfig() : null;
+  let rateLimited = false;
+  let variantCandidateCount = 0;
+  const qdrantConfig = eligibleCandidates.length > 0 || matcher.variants.length ? getQdrantConfig() : null;
   let qdrantAvailable = Boolean(qdrantConfig);
   if (qdrantConfig) {
     try {
@@ -829,111 +875,164 @@ async function findLiveClipsForWord(word, lang = 'en') {
       console.warn(`[Transcript cache] Qdrant no disponible: ${error.message}`);
     }
   }
-  for (let candidateIndex = 0; candidateIndex < eligibleCandidates.length; candidateIndex += 1) {
-    const { videoId, snippet } = eligibleCandidates[candidateIndex];
-    if (matchedClips.length >= CLIP_RESULT_LIMIT) {
-      skippedAtLimitCount = eligibleCandidates.length - candidateIndex;
-      for (const remaining of eligibleCandidates.slice(candidateIndex)) {
-        console.info(`[Diagnóstico video] ${remaining.videoId}: omitido; ya se alcanzó el límite de ${CLIP_RESULT_LIMIT} clips para "${word}".`);
-      }
-      break;
-    }
-
-    console.info(`[Clip] ${videoId} (${snippet.title || 'sin título'}): inicio de evaluación para "${word}" en ${relevanceLanguage}.`);
-    try {
-      transcriptAttempts += 1;
-      let cachedTranscript = null;
-      if (qdrantAvailable) {
-        try {
-          cachedTranscript = await getCachedTranscript(qdrantConfig, videoId);
-        } catch (error) {
-          console.warn(`[Transcript cache] No se pudo consultar ${videoId}: ${error.message}`);
-          qdrantAvailable = false;
+  async function processCandidates(candidateList) {
+    for (let candidateIndex = 0; candidateIndex < candidateList.length; candidateIndex += 1) {
+      const { videoId, snippet } = candidateList[candidateIndex];
+      if (matchedClips.length >= CLIP_RESULT_LIMIT) {
+        skippedAtLimitCount += candidateList.length - candidateIndex;
+        for (const remaining of candidateList.slice(candidateIndex)) {
+          console.info(`[Diagnóstico video] ${remaining.videoId}: omitido; ya se alcanzó el límite de ${CLIP_RESULT_LIMIT} clips para "${word}".`);
         }
+        break;
       }
 
-      if (isExcludedLanguageVariant(cachedTranscript?.transcriptLanguage, lang)) cachedTranscript = null;
-      let transcript = cachedTranscript?.transcript;
-      let matches = cachedTranscript?.matches || [];
-      let transcriptLanguage = cachedTranscript?.transcriptLanguage;
-      if (transcript) {
-        console.info(`[Transcript cache] ${videoId}: HIT, ${transcript.length} segmentos disponibles.`);
-      } else {
-        console.info(`[Transcript cache] ${videoId}: MISS${qdrantAvailable ? '' : ' (Qdrant no disponible)'}; pruebo youtube-transcript y luego yt-dlp.`);
-        ({ transcript, language: transcriptLanguage } = await requestTranscript(videoId, lang));
-        if (transcript && qdrantAvailable) {
+      console.info(`[Clip] ${videoId} (${snippet.title || 'sin título'}): inicio de evaluación para "${word}" en ${relevanceLanguage}.`);
+      try {
+        transcriptAttempts += 1;
+        let cachedTranscript = null;
+        if (qdrantAvailable) {
           try {
-            await cacheTranscript(qdrantConfig, videoId, transcript, matches, {
+            cachedTranscript = await getCachedTranscript(qdrantConfig, videoId);
+          } catch (error) {
+            console.warn(`[Transcript cache] No se pudo consultar ${videoId}: ${error.message}`);
+            qdrantAvailable = false;
+          }
+        }
+
+        if (isExcludedLanguageVariant(cachedTranscript?.transcriptLanguage, lang)) cachedTranscript = null;
+        let transcript = cachedTranscript?.transcript;
+        let matches = cachedTranscript?.matches || [];
+        let transcriptLanguage = cachedTranscript?.transcriptLanguage;
+        if (transcript) {
+          console.info(`[Transcript cache] ${videoId}: HIT, ${transcript.length} segmentos disponibles.`);
+        } else {
+          console.info(`[Transcript cache] ${videoId}: MISS${qdrantAvailable ? '' : ' (Qdrant no disponible)'}; pruebo youtube-transcript y luego yt-dlp.`);
+          ({ transcript, language: transcriptLanguage } = await requestTranscript(videoId, lang));
+          if (transcript && qdrantAvailable) {
+            try {
+              await cacheTranscript(qdrantConfig, videoId, transcript, matches, {
+                language: lang,
+                transcriptLanguage,
+                title: snippet.title,
+                channelTitle: snippet.channelTitle
+              });
+              console.info(`[Transcript cache] SAVED ${videoId}`);
+            } catch (error) {
+              console.warn(`[Transcript cache] No se pudo guardar ${videoId}: ${error.message}`);
+            }
+          }
+        }
+        if (!transcript) throw new Error(`No transcript is available for ${videoId}.`);
+        transcriptSuccesses += 1;
+        const { index: matchIndex, matchType } = findWordMatch(transcript, matcher);
+        if (matchIndex === -1) {
+          wordMismatchCount += 1;
+          console.info(`[Clip] ${videoId}: descartado; la transcripción existe pero no contiene ${matcher.forms.map((form) => `"${form}"`).join(' / ')} como palabra completa.`);
+          console.info(`[Diagnóstico video] ${videoId}: RECHAZADO; motivo=palabra_no_encontrada; idioma=${relevanceLanguage}.`);
+          continue;
+        }
+
+        const clip = annotateClip(
+          buildClip(
+            { videoId, title: snippet.title, channelTitle: snippet.channelTitle },
+            transcript,
+            getMatchWindow(transcript, matchIndex)
+          ),
+          matcher,
+          matchType
+        );
+        const { startSec, endSec, targetSentence: fullSentence } = clip;
+        matchedClips.push(clip);
+        console.info(`[Clip] ${videoId}: clip recuperado para "${word}" (${matchType}) en ${startSec}s-${endSec}s.`);
+        console.info(`[Diagnóstico video] ${videoId}: APROBADO; motivo=coincidencia_en_transcripción; idioma=${relevanceLanguage}; intervalo=${startSec}-${endSec}s.`);
+
+        if (qdrantAvailable) {
+          const match = {
+            word: word.toLocaleLowerCase(),
+            language: lang,
+            startSec,
+            endSec,
+            targetSentence: fullSentence,
+            matchType
+          };
+          const matchKey = `${match.language}:${match.word}`;
+          const updatedMatches = [
+            ...matches.filter((existing) => (
+              `${existing.language}:${existing.word}` !== matchKey
+            )),
+            match
+          ];
+          try {
+            await cacheTranscript(qdrantConfig, videoId, transcript, updatedMatches, {
               language: lang,
-              transcriptLanguage,
+              ...(transcriptLanguage ? { transcriptLanguage } : {}),
               title: snippet.title,
               channelTitle: snippet.channelTitle
             });
-            console.info(`[Transcript cache] SAVED ${videoId}`);
+            console.info(`[Transcript cache] Intervalo guardado ${videoId} (${match.word})`);
           } catch (error) {
-            console.warn(`[Transcript cache] No se pudo guardar ${videoId}: ${error.message}`);
+            console.warn(`[Transcript cache] No se pudo guardar el intervalo de ${videoId}: ${error.message}`);
           }
         }
-      }
-      if (!transcript) throw new Error(`No transcript is available for ${videoId}.`);
-      transcriptSuccesses += 1;
-      const matchIndex = transcript.findIndex((line) => transcriptContainsWord(line.text, regex));
-      if (matchIndex === -1) {
-        wordMismatchCount += 1;
-        console.info(`[Clip] ${videoId}: descartado; la transcripción existe pero no contiene "${word}" como palabra completa.`);
-        console.info(`[Diagnóstico video] ${videoId}: RECHAZADO; motivo=palabra_no_encontrada; idioma=${relevanceLanguage}.`);
-        continue;
-      }
-
-      const clip = buildClip(
-        { videoId, title: snippet.title, channelTitle: snippet.channelTitle },
-        transcript,
-        getMatchWindow(transcript, matchIndex)
-      );
-      const { startSec, endSec, targetSentence: fullSentence } = clip;
-      matchedClips.push(clip);
-      console.info(`[Clip] ${videoId}: clip recuperado para "${word}" en ${startSec}s-${endSec}s.`);
-      console.info(`[Diagnóstico video] ${videoId}: APROBADO; motivo=coincidencia_en_transcripción; idioma=${relevanceLanguage}; intervalo=${startSec}-${endSec}s.`);
-
-      if (qdrantAvailable) {
-        const match = {
-          word: word.toLocaleLowerCase(),
-          language: lang,
-          startSec,
-          endSec,
-          targetSentence: fullSentence
-        };
-        const matchKey = `${match.language}:${match.word}`;
-        const updatedMatches = [
-          ...matches.filter((existing) => (
-            `${existing.language}:${existing.word}` !== matchKey
-          )),
-          match
-        ];
-        try {
-          await cacheTranscript(qdrantConfig, videoId, transcript, updatedMatches, {
-            language: lang,
-            ...(transcriptLanguage ? { transcriptLanguage } : {}),
-            title: snippet.title,
-            channelTitle: snippet.channelTitle
-          });
-          console.info(`[Transcript cache] Intervalo guardado ${videoId} (${match.word})`);
-        } catch (error) {
-          console.warn(`[Transcript cache] No se pudo guardar el intervalo de ${videoId}: ${error.message}`);
+      } catch (error) {
+        transcriptFailures += 1;
+        console.warn(`[Clip] ${videoId}: descartado para "${word}"; falló la recuperación de subtítulos: ${error.message}`);
+        console.info(`[Diagnóstico video] ${videoId}: RECHAZADO; motivo=error_de_subtítulos; idioma=${relevanceLanguage}; error=${error.message}.`);
+        if (error.status === 429) {
+          rateLimited = true;
+          break;
         }
       }
+    }
+  }
+
+  await processCandidates(eligibleCandidates);
+
+  // Búsqueda complementaria: si la palabra exacta dio pocos clips y es un verbo/adjetivo con
+  // variantes, una sola búsqueda extra con el operador OR de YouTube (forma1|forma2|forma3).
+  if (!rateLimited && matcher.variants.length && matchedClips.length < CLIP_RESULT_LIMIT) {
+    const variantQuery = matcher.variants.join('|');
+    console.info(`[YouTube API] "${word}": ${matchedClips.length} clips; busco variantes "${variantQuery}".`);
+    try {
+      const variantSearch = await fetchYouTubeJson(
+        'https://www.googleapis.com/youtube/v3/search',
+        {
+          part: 'snippet',
+          type: 'video',
+          relevanceLanguage,
+          ...regionParams,
+          maxResults: String(SEARCH_RESULT_LIMIT),
+          q: variantQuery
+        },
+        apiKey
+      );
+      const variantCandidates = (Array.isArray(variantSearch.items) ? variantSearch.items : [])
+        .filter((item) => item.id?.videoId && !seenCandidateIds.has(item.id.videoId));
+      variantCandidates.forEach((item) => seenCandidateIds.add(item.id.videoId));
+      variantCandidateCount = variantCandidates.length;
+      if (variantCandidates.length) {
+        candidates = [...candidates, ...variantCandidates];
+        const variantFilter = filterEligibleCandidates(
+          variantCandidates,
+          await fetchVideoDetails(variantCandidates.map((item) => item.id.videoId), apiKey),
+          relevanceLanguage,
+          word,
+          'búsqueda de variantes'
+        );
+        languageMismatchCount += variantFilter.languageMismatchCount;
+        eligibleCandidates.push(...variantFilter.eligible);
+        await processCandidates(variantFilter.eligible);
+      }
     } catch (error) {
-      transcriptFailures += 1;
-      console.warn(`[Clip] ${videoId}: descartado para "${word}"; falló la recuperación de subtítulos: ${error.message}`);
-      console.info(`[Diagnóstico video] ${videoId}: RECHAZADO; motivo=error_de_subtítulos; idioma=${relevanceLanguage}; error=${error.message}.`);
-      if (error.status === 429) break;
+      console.warn(`[YouTube API] "${word}": falló la búsqueda de variantes (${error.message}).`);
     }
   }
 
   console.info(
     `[Diagnóstico búsqueda] fin palabra="${word}" idioma=${relevanceLanguage} `
     + `poolInicial=${initialCandidateCount} poolAmpliado=${expandedCandidateCount} `
-    + `nuevosIDsÚnicos=${expandedUniqueCandidateCount} IDsÚnicos=${seenCandidateIds.size} `
+    + `nuevosIDsÚnicos=${expandedUniqueCandidateCount} candidatosVariantes=${variantCandidateCount} `
+    + `IDsÚnicos=${seenCandidateIds.size} `
     + `candidatosAptos=${eligibleCandidates.length} `
     + `idiomaRechazado=${languageMismatchCount} transcripciones=${transcriptSuccesses} `
     + `sinCoincidencia=${wordMismatchCount} errores=${transcriptFailures} `
@@ -961,17 +1060,22 @@ async function findLiveClipsForWord(word, lang = 'en') {
   }
 
   if (transcriptFailures > 0) {
-    const cachedClips = await getCachedFallback(word, lang);
+    const cachedClips = await getCachedFallback(word, lang, matcher);
     const combined = new Map(matchedClips.map((clip) => [`${clip.videoId}:${clip.startSec}`, clip]));
     cachedClips.forEach((clip) => combined.set(`${clip.videoId}:${clip.startSec}`, clip));
-    return [...combined.values()].slice(0, CLIP_RESULT_LIMIT);
+    return prioritizeExactMatches([...combined.values()]).slice(0, CLIP_RESULT_LIMIT);
   }
 
-  return matchedClips;
+  return prioritizeExactMatches(matchedClips);
 }
 
 export async function findClipsForWord(word, lang = 'en') {
-  const cachedClips = await getCachedFallback(word, lang);
+  const { variants } = await getWordVariants(word, lang);
+  const matcher = createWordMatcher(word, variants);
+  if (variants.length) {
+    console.info(`[Diagnóstico búsqueda] palabra="${word}" idioma=${lang} variantes=${variants.join(', ')}.`);
+  }
+  const cachedClips = await getCachedFallback(word, lang, matcher);
   if (cachedClips.length >= CLIP_RESULT_LIMIT) {
     console.info(`[Diagnóstico búsqueda] fin palabra="${word}" idioma=${lang} fuente=Qdrant cacheados=${cachedClips.length} clipsDevueltos=${CLIP_RESULT_LIMIT}.`);
     return cachedClips.slice(0, CLIP_RESULT_LIMIT);
@@ -980,13 +1084,13 @@ export async function findClipsForWord(word, lang = 'en') {
   console.info(`[Diagnóstico búsqueda] palabra="${word}" idioma=${lang} cacheados=${cachedClips.length}; inicio de búsqueda complementaria en YouTube.`);
 
   try {
-    const liveClips = await findLiveClipsForWord(word, lang);
+    const liveClips = await findLiveClipsForWord(word, lang, matcher);
     const combined = new Map(cachedClips.map((clip) => [`${clip.videoId}:${clip.startSec}`, clip]));
     liveClips.forEach((clip) => {
       const key = `${clip.videoId}:${clip.startSec}`;
       if (!combined.has(key)) combined.set(key, clip);
     });
-    const results = [...combined.values()].slice(0, CLIP_RESULT_LIMIT);
+    const results = prioritizeExactMatches([...combined.values()]).slice(0, CLIP_RESULT_LIMIT);
     console.info(`[Diagnóstico búsqueda] fin palabra="${word}" idioma=${lang} cacheados=${cachedClips.length} clipsNuevos=${liveClips.length} únicos=${combined.size} devueltos=${results.length}.`);
     return results;
   } catch (error) {

@@ -10,11 +10,14 @@ function normalizeWord(value) {
     .toLocaleLowerCase();
 }
 
-function isKeywordMatch(word, keyword) {
+// Coincide con la palabra buscada o con sus variantes flexivas (p. ej. "acuar" → "acuou").
+function isKeywordMatch(word, forms) {
   const left = normalizeWord(word);
-  const right = normalizeWord(keyword);
-  if (!left || !right) return false;
-  return left === right || left === `${right}s` || `${left}s` === right;
+  if (!left) return false;
+  return forms.some((form) => {
+    const right = normalizeWord(form);
+    return Boolean(right) && (left === right || left === `${right}s`);
+  });
 }
 
 function stripPunctuation(word) {
@@ -35,6 +38,7 @@ function formatTime(seconds) {
 export default function TranscriptLyrics({
   lines,
   keyword,
+  keywordForms,
   activeIndex,
   isActive,
   translation,
@@ -46,6 +50,9 @@ export default function TranscriptLyrics({
   const lineRefs = useRef([]);
   const manualScrollUntilRef = useRef(0);
   const sentenceContext = lines.map((line) => line.text).join(' ');
+  const highlightForms = Array.isArray(keywordForms) && keywordForms.length
+    ? keywordForms
+    : [keyword].filter(Boolean);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -112,7 +119,7 @@ export default function TranscriptLyrics({
               {words.map((piece, wordIndex) => {
                 if (/^\s+$/.test(piece)) return piece;
                 const word = stripPunctuation(piece);
-                const isTarget = isKeywordMatch(word, keyword);
+                const isTarget = isKeywordMatch(word, highlightForms);
                 const highlight = isTarget ? 'rounded bg-amber-400 px-1 font-black text-black' : '';
 
                 if (!isCurrent || !word) {
