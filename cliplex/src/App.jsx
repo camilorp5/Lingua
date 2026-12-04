@@ -57,6 +57,7 @@ export default function App() {
   const [vaultSearchError, setVaultSearchError] = useState('');
   const autoSearchedVaultWords = useRef(new Set());
   const activeVaultSearchCount = useRef(0);
+  const activeFeedIndexRef = useRef(0);
   const [activeTab, setActiveTab] = useState('immersion');
   const [activeWordIndex, setActiveWordIndex] = useState(0);
   const [activeClipIndex, setActiveClipIndex] = useState(0);
@@ -101,6 +102,7 @@ export default function App() {
   const resetDeck = () => {
     setActiveWordIndex(0);
     setActiveClipIndex(0);
+    activeFeedIndexRef.current = 0;
     setClozeInput('');
     setClozeFeedback(null);
     setUserSentence('');
@@ -113,6 +115,9 @@ export default function App() {
     [currentWord?.clips]
   );
   const currentClip = currentWordClips[activeClipIndex] || currentWordClips[0];
+  const reportActiveFeedIndex = useCallback((index) => {
+    activeFeedIndexRef.current = index;
+  }, []);
   const practiceWords = [...new Set([
     ...wordList.map((item) => item.word),
     ...vaultWords.map((item) => item.word),
@@ -233,12 +238,17 @@ export default function App() {
           clips.map((clip) => ({ ...clip, keyword: word, vocabularyWord: wordEntry }))
         );
         setMixedClips((current) => {
-          const uniqueClips = new Map(current.map((clip) => [`${clip.videoId}:${clip.startSec || 0}`, clip]));
+          const prefixEnd = Math.min(activeFeedIndexRef.current + 1, current.length);
+          const visibleClips = current.slice(0, prefixEnd);
+          const visibleKeys = new Set(visibleClips.map((clip) => `${clip.videoId}:${clip.startSec || 0}`));
+          const uniqueClips = new Map(
+            current.slice(prefixEnd).map((clip) => [`${clip.videoId}:${clip.startSec || 0}`, clip])
+          );
           shuffledClips.forEach((clip) => {
             const key = `${clip.videoId}:${clip.startSec || 0}`;
-            if (!uniqueClips.has(key)) uniqueClips.set(key, clip);
+            if (!visibleKeys.has(key) && !uniqueClips.has(key)) uniqueClips.set(key, clip);
           });
-          return [...uniqueClips.values()];
+          return [...visibleClips, ...shuffleClips([...uniqueClips.values()])];
         });
         return shuffledClips;
       }));
@@ -379,6 +389,7 @@ export default function App() {
               word={currentWord ? { ...currentWord, clips: currentWordClips } : currentWord}
               clip={currentClip}
               feedClips={mixedClips.length ? mixedClips : undefined}
+              onActiveIndexChange={reportActiveFeedIndex}
               activeProfileId={activeProfileId}
               isLoading={isSearchingVault || (isLoading && mixedClips.length === 0)}
               clipIndex={activeClipIndex}

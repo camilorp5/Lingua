@@ -15,6 +15,7 @@ export default function ReelsFeed({
   onToggleVault,
   onToggleTranslation,
   onSelectWord,
+  onActiveIndexChange,
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const containerRef = useRef(null);
@@ -45,7 +46,9 @@ export default function ReelsFeed({
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting) {
-            setActiveIndex(Number(entry.target.dataset.index));
+            const nextIndex = Number(entry.target.dataset.index);
+            setActiveIndex(nextIndex);
+            onActiveIndexChange?.(nextIndex);
           }
         });
       },
@@ -56,7 +59,7 @@ export default function ReelsFeed({
     cards.forEach((card) => observer.observe(card));
 
     return () => observer.disconnect();
-  }, [clips, feedClips, word?.word]);
+  }, [clips, feedClips, onActiveIndexChange, word?.word]);
 
   if (isLoading && clips.length === 0) {
     return (
