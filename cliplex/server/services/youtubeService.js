@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { fetchTranscript as fetchTranscriptFromLibrary } from 'youtube-transcript';
+import { cleanTranscriptText } from '../../shared/transcriptText.js';
 
 const execFile = promisify(execFileCallback);
 const TRANSCRIPT_TIMEOUT_MS = 60_000;
@@ -111,6 +112,8 @@ function parseVttTimestamp(value) {
 function parseWebVtt(contents) {
   const lines = contents.replace(/^\uFEFF/, '').split(/\r?\n/);
   const segments = [];
+  // Los subtítulos automáticos de YouTube repiten en cada cue la línea anterior.
+  let previousCueLines = [];
 
   for (let index = 0; index < lines.length; index += 1) {
     const cue = lines[index].match(
@@ -119,23 +122,26 @@ function parseWebVtt(contents) {
     if (!cue) continue;
 
     const textLines = [];
-    while (index + 1 < lines.length && lines[index + 1].trim()) {
+    // Solo una línea vacía cierra la cue: YouTube empieza las automáticas con una línea de un espacio.
+    while (index + 1 < lines.length && lines[index + 1] !== '') {
       textLines.push(lines[index + 1]);
       index += 1;
     }
 
-    const text = textLines.join(' ')
-      .replace(/<[^>]*>/g, '')
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/\s+/g, ' ')
-      .trim();
     const offset = parseVttTimestamp(cue[1]);
     const end = parseVttTimestamp(cue[2]);
-    if (text && end >= offset) segments.push({ text, offset, duration: end - offset });
+    const cueLines = textLines.map(cleanTranscriptText).filter(Boolean);
+    if (!cueLines.length || end < offset) continue;
+
+    const newLines = cueLines.filter((line) => !previousCueLines.includes(line));
+    previousCueLines = cueLines;
+    if (!newLines.length) {
+      // Cue repetida: solo alarga la última línea mostrada.
+      const last = segments[segments.length - 1];
+      if (last) last.duration = Math.max(last.duration, end - last.offset);
+      continue;
+    }
+    segments.push({ text: newLines.join(' '), offset, duration: end - offset });
   }
 
   return segments;
@@ -313,10 +319,56 @@ function normalizeTranscriptSegments(value) {
     if (typeof segment?.text !== 'string' || !Number.isFinite(offset) || !Number.isFinite(duration)) {
       return null;
     }
-    return { text: segment.text, offset, duration };
+    return { text: cleanTranscriptText(segment.text), offset, duration };
   });
 
-  return normalized.every(Boolean) ? normalized : null;
+  if (!normalized.every(Boolean)) return null;
+  const cleaned = normalized
+    .filter((segment) => segment.text)
+    .sort((left, right) => left.offset - right.offset);
+  return cleaned.length ? cleaned : null;
+}
+
+function roundSeconds(milliseconds) {
+  return Math.round(milliseconds / 10) / 100;
+}
+
+// Segmentos de la transcripción que se ven dentro del intervalo del clip, con sus tiempos.
+function getClipLines(transcript, startSec, endSec) {
+  return transcript
+    .filter((segment) => (
+      segment.offset / 1000 < endSec && (segment.offset + segment.duration) / 1000 > startSec
+    ))
+    .map((segment) => ({
+      text: segment.text,
+      startSec: roundSeconds(segment.offset),
+      endSec: roundSeconds(segment.offset + segment.duration)
+    }));
+}
+
+// Intervalo del clip: frase anterior, la que contiene la palabra y la siguiente.
+function getMatchWindow(transcript, matchIndex) {
+  const context = transcript.slice(Math.max(0, matchIndex - 1), matchIndex + 2);
+  const first = context[0];
+  const last = context[context.length - 1];
+  return {
+    startSec: Math.max(0, Math.floor(first.offset / 1000)),
+    endSec: Math.ceil((last.offset + last.duration) / 1000) + 1,
+    targetSentence: context.map((segment) => segment.text).join(' ')
+  };
+}
+
+function buildClip({ videoId, title, channelTitle }, transcript, window) {
+  return {
+    id: `${videoId}_${window.startSec}`,
+    videoId,
+    creator: `@${(channelTitle || 'youtube').replace(/\s+/g, '_').toLowerCase()}`,
+    title: title || `Video de YouTube ${videoId}`,
+    startSec: window.startSec,
+    endSec: window.endSec,
+    targetSentence: cleanTranscriptText(window.targetSentence),
+    lines: getClipLines(transcript, window.startSec, window.endSec)
+  };
 }
 
 function normalizeLibraryTranscript(value) {
@@ -445,34 +497,18 @@ async function cacheTranscript(config, videoId, transcript, matches, metadata = 
 function createCachedClip(payload, word, transcript, storedMatch) {
   const regex = createWordRegex(word);
   const matchIndex = transcript.findIndex((line) => transcriptContainsWord(line.text, regex));
-  if (!storedMatch && matchIndex === -1) return null;
+  const computedWindow = matchIndex === -1 ? null : getMatchWindow(transcript, matchIndex);
+  const hasStoredWindow = Number.isFinite(storedMatch?.startSec) && Number.isFinite(storedMatch?.endSec);
+  const window = hasStoredWindow
+    ? {
+        startSec: storedMatch.startSec,
+        endSec: storedMatch.endSec,
+        targetSentence: storedMatch.targetSentence || computedWindow?.targetSentence || ''
+      }
+    : computedWindow;
+  if (!window) return null;
 
-  const segment = matchIndex === -1 ? null : transcript[matchIndex];
-  const startSec = Number.isFinite(storedMatch?.startSec)
-    ? storedMatch.startSec
-    : Math.max(0, Math.floor(segment.offset / 1000) - 1);
-  const endSec = Number.isFinite(storedMatch?.endSec)
-    ? storedMatch.endSec
-    : Math.ceil((segment.offset + segment.duration) / 1000) + 2;
-  const targetSentence = storedMatch?.targetSentence || [
-    transcript[matchIndex - 1]?.text,
-    segment?.text,
-    transcript[matchIndex + 1]?.text
-  ].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-  const videoId = payload.videoId;
-  const channelTitle = payload.channelTitle;
-
-  return {
-    id: `${videoId}_${startSec}`,
-    videoId,
-    creator: channelTitle
-      ? `@${channelTitle.replace(/\s+/g, '_').toLowerCase()}`
-      : '@youtube',
-    title: payload.title || `Video de YouTube ${videoId}`,
-    startSec,
-    endSec,
-    targetSentence
-  };
+  return buildClip(payload, transcript, window);
 }
 
 async function findCachedClipsForWord(word, lang) {
@@ -764,24 +800,12 @@ async function findLiveClipsForWord(word, lang = 'en') {
         continue;
       }
 
-      const segment = transcript[matchIndex];
-      const startSec = Math.max(0, Math.floor(segment.offset / 1000) - 1);
-      const endSec = Math.ceil((segment.offset + segment.duration) / 1000) + 2;
-      const fullSentence = [
-        transcript[matchIndex - 1]?.text,
-        segment.text,
-        transcript[matchIndex + 1]?.text
-      ].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-
-      const clip = {
-        id: `${videoId}_${startSec}`,
-        videoId,
-        creator: `@${(snippet.channelTitle || 'youtube').replace(/\s+/g, '_').toLowerCase()}`,
-        title: snippet.title,
-        startSec,
-        endSec,
-        targetSentence: fullSentence
-      };
+      const clip = buildClip(
+        { videoId, title: snippet.title, channelTitle: snippet.channelTitle },
+        transcript,
+        getMatchWindow(transcript, matchIndex)
+      );
+      const { startSec, endSec, targetSentence: fullSentence } = clip;
       matchedClips.push(clip);
       console.info(`[Clip] ${videoId}: clip recuperado para "${word}" en ${startSec}s-${endSec}s.`);
       console.info(`[Diagnóstico video] ${videoId}: APROBADO; motivo=coincidencia_en_transcripción; idioma=${relevanceLanguage}; intervalo=${startSec}-${endSec}s.`);
@@ -794,10 +818,10 @@ async function findLiveClipsForWord(word, lang = 'en') {
           endSec,
           targetSentence: fullSentence
         };
-        const matchKey = `${match.language}:${match.word}:${match.startSec}`;
+        const matchKey = `${match.language}:${match.word}`;
         const updatedMatches = [
           ...matches.filter((existing) => (
-            `${existing.language}:${existing.word}:${existing.startSec}` !== matchKey
+            `${existing.language}:${existing.word}` !== matchKey
           )),
           match
         ];

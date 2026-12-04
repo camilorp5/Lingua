@@ -1,6 +1,32 @@
 import { API_BASE_URL } from '../config/api.js';
+import { cleanTranscriptText } from '../../shared/transcriptText.js';
 
 const isDev = import.meta.env.DEV;
+
+// Limpia el texto y garantiza `lines` ordenadas con timestamps válidos.
+// Si el servidor no envió líneas (respuestas antiguas), usa la frase completa como una sola línea.
+function normalizeClip(clip) {
+  const targetSentence = cleanTranscriptText(clip?.targetSentence);
+  const lines = (Array.isArray(clip?.lines) ? clip.lines : [])
+    .map((line) => ({
+      text: cleanTranscriptText(line?.text),
+      startSec: Number(line?.startSec),
+      endSec: Number(line?.endSec)
+    }))
+    .filter((line) => line.text && Number.isFinite(line.startSec) && Number.isFinite(line.endSec))
+    .sort((left, right) => left.startSec - right.startSec);
+
+  if (!lines.length && targetSentence) {
+    const startSec = Number.isFinite(clip?.startSec) ? clip.startSec : 0;
+    lines.push({
+      text: targetSentence,
+      startSec,
+      endSec: Number.isFinite(clip?.endSec) ? clip.endSec : startSec
+    });
+  }
+
+  return { ...clip, targetSentence, lines };
+}
 
 export async function fetchWordClips({
   word,
@@ -30,11 +56,11 @@ export async function fetchWordClips({
       throw new Error(data?.error || `Error HTTP ${res.status}`);
     }
 
-    const clips = Array.isArray(data)
+    const clips = (Array.isArray(data)
       ? data
       : Array.isArray(data?.clips)
         ? data.clips
-        : [];
+        : []).map(normalizeClip);
 
     if (clips.length === 0) {
       throw new Error(`YouTube no devolvió videos con subtítulos para "${word}".`);

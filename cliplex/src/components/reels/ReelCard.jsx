@@ -1,5 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import YouTube from 'react-youtube';
+import TranscriptLyrics from './TranscriptLyrics.jsx';
+
+// Margen para resaltar la línea un poco antes de que se escuche (el reloj del iframe llega con retraso).
+const LINE_LEAD_SEC = 0.2;
+const LINE_SYNC_INTERVAL_MS = 200;
+
+function findActiveLineIndex(lines, currentTime) {
+  let activeIndex = -1;
+  for (let index = 0; index < lines.length; index += 1) {
+    if (lines[index].startSec <= currentTime + LINE_LEAD_SEC) activeIndex = index;
+    else break;
+  }
+  return activeIndex;
+}
 
 function getMountedPlayer(player, isReady) {
   if (!player || !isReady) return null;
@@ -27,6 +41,37 @@ export default function ReelCard({
   const [playbackRate, setPlaybackRate] = useState(1);
   // 'height' = llena el alto y recorta horizontales | 'width' = ajusta al ancho sin recortar
   const [fitMode, setFitMode] = useState('height');
+  const [activeLineIndex, setActiveLineIndex] = useState(-1);
+
+  const clipLines = clip?.lines;
+  const clipSentence = clip?.targetSentence;
+  const clipStartSec = clip?.startSec || 0;
+  const clipEndSec = clip?.endSec || 0;
+  const lines = useMemo(() => (
+    Array.isArray(clipLines) && clipLines.length
+      ? clipLines
+      : clipSentence
+        ? [{ text: clipSentence, startSec: clipStartSec, endSec: clipEndSec }]
+        : []
+  ), [clipEndSec, clipLines, clipSentence, clipStartSec]);
+
+  // Sincroniza la línea resaltada con el tiempo del reproductor.
+  useEffect(() => {
+    if (!isActive || !lines.length) return undefined;
+
+    const interval = setInterval(() => {
+      const player = getMountedPlayer(playerRef.current, isPlayerReadyRef.current);
+      if (!player) return;
+      try {
+        const nextIndex = findActiveLineIndex(lines, player.getCurrentTime());
+        setActiveLineIndex((current) => (current === nextIndex ? current : nextIndex));
+      } catch {
+        // Ignora errores transitorios del widget de YouTube
+      }
+    }, LINE_SYNC_INTERVAL_MS);
+
+    return () => clearInterval(interval);
+  }, [isActive, lines, shouldMountPlayer]);
 
   useEffect(() => {
     if (!shouldMountPlayer || !isPlayerReady || !clip?.videoId) return undefined;
@@ -140,6 +185,20 @@ export default function ReelCard({
   const youtubeUrl = clip?.videoId
     ? `https://www.youtube.com/watch?v=${clip.videoId}${clip.startSec ? `&t=${Math.floor(clip.startSec)}s` : ''}`
     : null;
+
+  const seekToLine = (line, index) => {
+    // No saltar antes del inicio del clip: el bucle lo devolvería al comienzo.
+    const target = Math.max(line.startSec, clip?.startSec || 0);
+    setActiveLineIndex(index);
+    const player = getMountedPlayer(playerRef.current, isPlayerReadyRef.current);
+    if (!player) return;
+    try {
+      player.seekTo(target, true);
+      player.playVideo();
+    } catch {
+      // Ignora errores transitorios del reproductor
+    }
+  };
 
   const handleScreenClick = (event) => {
     if (event.target.closest('button, a, input, select, textarea, [data-no-playback-toggle]')) return;
@@ -306,36 +365,18 @@ export default function ReelCard({
         </div>
       )}
 
-      {/* Subtítulos interactivos */}
-      {clip?.targetSentence && (
-        <div className="absolute bottom-3 left-3 right-3 z-20 bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-2xl p-3.5">
-          <p className="text-center text-sm sm:text-base font-semibold leading-snug text-white">
-            {clip.targetSentence.split(' ').map((w, i) => {
-              const clean = w.replace(/[.,!?"]/g, '');
-              const isTarget = keyword && clean.toLowerCase() === keyword.toLowerCase();
-              return (
-                <span
-                  key={i}
-                  data-no-playback-toggle
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onWordTap?.(clean, clip.targetSentence);
-                  }}
-                  className={`inline-block mx-0.5 px-1 rounded cursor-pointer transition-colors ${
-                    isTarget ? 'bg-amber-400 text-black font-black' : 'hover:bg-white/20'
-                  }`}
-                >
-                  {w}
-                </span>
-              );
-            })}
-          </p>
-          {!hideTranslation && clip.translation && (
-            <p className="text-xs text-slate-300 text-center italic mt-1.5">
-              {clip.translation}
-            </p>
-          )}
-        </div>
+      {/* Letra sincronizada con el video */}
+      {lines.length > 0 && (
+        <TranscriptLyrics
+          lines={lines}
+          keyword={keyword}
+          activeIndex={activeLineIndex}
+          isActive={isActive}
+          translation={clip?.translation}
+          hideTranslation={hideTranslation}
+          onSeekLine={seekToLine}
+          onWordTap={onWordTap}
+        />
       )}
     </div>
   );

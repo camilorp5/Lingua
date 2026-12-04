@@ -29,6 +29,14 @@ function normalizeWord(word) {
   return word.trim().toLocaleLowerCase();
 }
 
+// Subir la versión invalida búsquedas guardadas con un formato de clip anterior
+// (v2: los clips incluyen `lines` con timestamps).
+const SEARCH_CACHE_VERSION = 'v2';
+
+function getSearchCacheKey(targetLang, normalizedWord) {
+  return `${SEARCH_CACHE_VERSION}:${targetLang}:${normalizedWord}`;
+}
+
 function getBlockedKey(profileId, targetLang, normalizedWord) {
   return `${profileId}:${targetLang}:${normalizedWord}`;
 }
@@ -63,7 +71,7 @@ app.get('/api/clips', async (req, res) => {
   }
 
   const normalizedWord = normalizeWord(word);
-  const cacheKey = `${targetLang}:${normalizedWord}`;
+  const cacheKey = getSearchCacheKey(targetLang, normalizedWord);
 
   try {
     const blockedIds = await getBlockedVideoIds(profileId, targetLang, normalizedWord);
@@ -133,7 +141,7 @@ app.post('/api/clips/block', async (req, res) => {
       { ttlMs: BLOCKED_TTL_MS, maxEntries: BLOCKED_MAX_ENTRIES }
     );
 
-    await updateCachedValue('searches', `${targetLang}:${normalizedWord}`, (cached) => (
+    await updateCachedValue('searches', getSearchCacheKey(targetLang, normalizedWord), (cached) => (
       cached?.status === 200 && Array.isArray(cached.body)
         ? { ...cached, body: cached.body.filter((clip) => clip.videoId !== videoId) }
         : cached
