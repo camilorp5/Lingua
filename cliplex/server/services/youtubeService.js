@@ -5,9 +5,9 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { fetchTranscript as fetchTranscriptFromLibrary } from 'youtube-transcript';
 import { cleanTranscriptText } from '../../shared/transcriptText.js';
+import { getYtDlpNetworkArgs, youtubeFetch } from './youtubeNetwork.js';
 
 const execFile = promisify(execFileCallback);
 const TRANSCRIPT_TIMEOUT_MS = 60_000;
@@ -19,7 +19,6 @@ const PRODUCTION_RATE_LIMIT_COOLDOWN_MS = 15 * 60 * 1000;
 
 const SEARCH_RESULT_LIMIT = 50;
 const CLIP_RESULT_LIMIT = 10;
-const YT_DLP_COOKIES_PATH = fileURLToPath(new URL('../cookies.txt', import.meta.url));
 let transcriptRequestQueue = Promise.resolve();
 let lastTranscriptRequestTime = 0;
 let transcriptCircuitOpenUntil = 0;
@@ -204,7 +203,7 @@ async function downloadTranscript(videoId, language) {
   try {
     await execFile(resolveYtDlpPath(), [
       '--js-runtimes', 'node',
-      '--cookies', YT_DLP_COOKIES_PATH,
+      ...getYtDlpNetworkArgs(),
       '--skip-download',
       '--no-playlist',
       '--no-warnings',
@@ -264,7 +263,7 @@ function requestTranscript(videoId, language) {
           const transcript = normalizeLibraryTranscript(
             await fetchTranscriptFromLibrary(videoId, {
               lang: variant,
-              fetch: (input, options) => fetch(input, {
+              fetch: (input, options) => youtubeFetch(input, {
                 ...options,
                 signal: AbortSignal.timeout(LIBRARY_TRANSCRIPT_TIMEOUT_MS)
               })

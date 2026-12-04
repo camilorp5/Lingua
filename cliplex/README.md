@@ -37,9 +37,18 @@ Without configured API keys, curated local clips remain available. Requests to e
 
 ## Render deployment
 
-Configure `YOUTUBE_API_KEY` and `QDRANT_URL` as server environment variables on the Render API service, and install `yt-dlp` with Node.js available as its JavaScript runtime. Set `QDRANT_API_KEY` if your Qdrant instance requires it. The API creates `QDRANT_COLLECTION` (`youtube-transcripts` by default), caches transcripts by YouTube video ID, and reuses stored matching clips when YouTube search or subtitle extraction fails. Reel histories remain profile-specific in the browser; unseen clips are ordered first, watched reels loop at their selected interval, and the feed wraps to watched clips after all available videos have been seen. Render supplies `PORT`; do not expose credentials through a `VITE_*` variable. For a separately hosted frontend, set `VITE_API_BASE_URL` to the API service origin at build time, without a trailing slash.
+Render service settings (Web Service, Node):
 
-The API caches successful clip searches in memory only. Restarts and separate Render instances have independent caches; `server/cache/clipsCache.json` is not used by the API.
+- **Root Directory:** `cliplex`
+- **Build Command:** `npm ci && mkdir -p bin && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o bin/yt-dlp && chmod +x bin/yt-dlp`
+- **Start Command:** `npm run start:server`
+- **Environment:** `NODE_ENV=production`, `YOUTUBE_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` (optional), `GEMINI_API_KEY` (optional), `YOUTUBE_PROXY_URL` (recommended) and `YT_DLP_COOKIES_FILE` (optional, pointing to a Render Secret File). Render supplies `PORT`.
+
+YouTube blocks transcript requests from datacenter IPs such as Render's. The YouTube Data API (search) is not affected; transcript downloads (`youtube-transcript` and `yt-dlp`) are. Set `YOUTUBE_PROXY_URL` to a residential proxy: only transcript requests use it. Transcripts are stored in Qdrant by video ID, so each video is downloaded once.
+
+To fill Qdrant from your own network instead, run `npm run warm-cache -- --lang en word1 word2` locally with the production Qdrant variables in `.env`.
+
+The API stores searches and per-profile blocked videos in `server/cache/clip-cache.json` (override with `CLIP_CACHE_FILE`). Render's filesystem is ephemeral, so this file resets on each deploy or restart; the browser keeps its own copy of blocked videos. For a separately hosted frontend, set `VITE_API_BASE_URL` to the API origin at build time, without a trailing slash. Never expose credentials through a `VITE_*` variable.
 
 ## Scripts
 
@@ -48,3 +57,4 @@ The API caches successful clip searches in memory only. Restarts and separate Re
 - `npm run start:server` — Express API
 - `npm run build` — production frontend build
 - `npm run lint` — ESLint
+- `npm run warm-cache -- --lang <code> <words...>` — prefill Qdrant from your local network

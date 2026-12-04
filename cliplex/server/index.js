@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import { findClipsForWord } from './services/youtubeService.js';
+import { logYouTubeNetworkConfig } from './services/youtubeNetwork.js';
 import {
   getCachedValue,
   initializeCacheStore,
@@ -156,4 +157,5 @@ app.post('/api/clips/block', async (req, res) => {
 });
 
 await initializeCacheStore();
+logYouTubeNetworkConfig();
 app.listen(PORT, () => console.log(`ClipLex API corriendo en puerto ${PORT}`));
