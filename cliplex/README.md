@@ -58,3 +58,4 @@ The API stores searches and per-profile blocked videos in `server/cache/clip-cac
 - `npm run build` — production frontend build
 - `npm run lint` — ESLint
 - `npm run warm-cache -- --lang <code> <words...>` — prefill Qdrant from your local network
+- `npm run warm-cache -- --lang <code> --refresh [--dry-run] <words...>` — delete the cached videos and searches for those words (Qdrant, local cache and the servers in `CLIPLEX_ADMIN_URLS`), then download them again

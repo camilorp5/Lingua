@@ -103,3 +103,14 @@ export async function updateCachedValue(namespace, key, updater) {
   await persistCache();
   return true;
 }
+
+// Borra las entradas de un namespace cuya clave (sin el prefijo del namespace) cumpla `predicate`.
+export async function deleteCachedValues(namespace, predicate) {
+  await initializeCacheStore();
+  const prefix = `${namespace}:`;
+  const keys = Object.keys(cacheData.entries)
+    .filter((cacheKey) => cacheKey.startsWith(prefix) && predicate(cacheKey.slice(prefix.length)));
+  keys.forEach((cacheKey) => delete cacheData.entries[cacheKey]);
+  if (keys.length) await persistCache();
+  return keys.length;
+}

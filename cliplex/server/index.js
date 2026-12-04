@@ -1,8 +1,11 @@
 import 'dotenv/config';
+import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
 import { findClipsForWord } from './services/youtubeService.js';
 import { logYouTubeNetworkConfig } from './services/youtubeNetwork.js';
+import { resolveAppLanguage } from './services/languagePolicy.js';
+import { getSearchCacheKey, normalizeSearchWord, purgeSearchCacheForWord } from './cache/searchCache.js';
 import {
   getCachedValue,
   initializeCacheStore,
@@ -25,18 +28,6 @@ const PROFILE_ID_PATTERN = /^[\w-]{1,100}$/;
 // si dejas app.use(cors()) abierto, funciona para pruebas y múltiples dominios.
 app.use(cors());
 app.use(express.json());
-
-function normalizeWord(word) {
-  return word.trim().toLocaleLowerCase();
-}
-
-// Subir la versión invalida búsquedas guardadas con un formato de clip anterior
-// (v2: los clips incluyen `lines` con timestamps).
-const SEARCH_CACHE_VERSION = 'v2';
-
-function getSearchCacheKey(targetLang, normalizedWord) {
-  return `${SEARCH_CACHE_VERSION}:${targetLang}:${normalizedWord}`;
-}
 
 function getBlockedKey(profileId, targetLang, normalizedWord) {
   return `${profileId}:${targetLang}:${normalizedWord}`;
@@ -61,17 +52,22 @@ app.get('/', (req, res) => {
 });
 
 app.get('/api/clips', async (req, res) => {
-  const { word, targetLang = 'en', uiLang = 'es', profileId } = req.query;
+  const { word, uiLang = 'es', profileId } = req.query;
+  // 'pt-BR' → 'pt'; 'pt-PT' no está soportado.
+  const targetLang = resolveAppLanguage(req.query.targetLang ?? 'en');
   console.log(`[Server] /api/clips -> word="${word}" targetLang=${targetLang} uiLang=${uiLang} profile=${profileId || '-'}`);
 
   if (typeof word !== 'string' || !word.trim()) {
     return res.status(400).json({ error: 'Falta la palabra' });
   }
+  if (!targetLang) {
+    return res.status(400).json({ error: `Idioma no soportado: ${req.query.targetLang}` });
+  }
   if (profileId !== undefined && (typeof profileId !== 'string' || !PROFILE_ID_PATTERN.test(profileId))) {
     return res.status(400).json({ error: 'Perfil inválido' });
   }
 
-  const normalizedWord = normalizeWord(word);
+  const normalizedWord = normalizeSearchWord(word);
   const cacheKey = getSearchCacheKey(targetLang, normalizedWord);
 
   try {
@@ -118,7 +114,8 @@ app.get('/api/clips', async (req, res) => {
 // Elimina un video para una palabra y un perfil: lo quita de la caché de búsqueda
 // y lo añade a la lista de bloqueo del perfil para no volver a sugerirlo.
 app.post('/api/clips/block', async (req, res) => {
-  const { profileId, word, targetLang = 'en', videoId } = req.body || {};
+  const { profileId, word, videoId } = req.body || {};
+  const targetLang = resolveAppLanguage(req.body?.targetLang ?? 'en');
 
   if (typeof profileId !== 'string' || !PROFILE_ID_PATTERN.test(profileId)) {
     return res.status(400).json({ error: 'Perfil inválido' });
@@ -129,8 +126,11 @@ app.post('/api/clips/block', async (req, res) => {
   if (typeof videoId !== 'string' || !VIDEO_ID_PATTERN.test(videoId)) {
     return res.status(400).json({ error: 'Video inválido' });
   }
+  if (!targetLang) {
+    return res.status(400).json({ error: 'Idioma no soportado' });
+  }
 
-  const normalizedWord = normalizeWord(word);
+  const normalizedWord = normalizeSearchWord(word);
 
   try {
     const blockedIds = await getBlockedVideoIds(profileId, targetLang, normalizedWord);
@@ -153,6 +153,40 @@ app.post('/api/clips/block', async (req, res) => {
   } catch (err) {
     console.error('[Server] Error en /api/clips/block:', err);
     return res.status(500).json({ error: 'No se pudo eliminar el video' });
+  }
+});
+
+// Limpia la caché de búsquedas de una palabra en este servidor (la usa `npm run warm-cache -- --refresh`).
+// Desactivado salvo que exista ADMIN_TOKEN; se exige `Authorization: Bearer <ADMIN_TOKEN>`.
+function isAdminRequest(req) {
+  const token = process.env.ADMIN_TOKEN;
+  const provided = req.get('authorization')?.replace(/^Bearer\s+/i, '') || '';
+  if (!token || !provided) return false;
+  const expectedBuffer = Buffer.from(token);
+  const providedBuffer = Buffer.from(provided);
+  return expectedBuffer.length === providedBuffer.length && timingSafeEqual(expectedBuffer, providedBuffer);
+}
+
+app.post('/api/admin/purge-word', async (req, res) => {
+  if (!process.env.ADMIN_TOKEN) return res.status(404).json({ error: 'No encontrado' });
+  if (!isAdminRequest(req)) return res.status(401).json({ error: 'No autorizado' });
+
+  const { word } = req.body || {};
+  const targetLang = resolveAppLanguage(req.body?.targetLang ?? 'en');
+  if (typeof word !== 'string' || !word.trim()) {
+    return res.status(400).json({ error: 'Falta la palabra' });
+  }
+  if (!targetLang) {
+    return res.status(400).json({ error: 'Idioma no soportado' });
+  }
+
+  try {
+    const deletedSearches = await purgeSearchCacheForWord(targetLang, word);
+    console.log(`[Server] Caché de búsqueda limpiada para "${normalizeSearchWord(word)}" (${targetLang}): ${deletedSearches} entradas.`);
+    return res.json({ ok: true, deletedSearches });
+  } catch (err) {
+    console.error('[Server] Error en /api/admin/purge-word:', err);
+    return res.status(500).json({ error: 'No se pudo limpiar la caché' });
   }
 });
 

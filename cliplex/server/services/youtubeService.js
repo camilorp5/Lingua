@@ -8,6 +8,14 @@ import { promisify } from 'node:util';
 import { fetchTranscript as fetchTranscriptFromLibrary } from 'youtube-transcript';
 import { cleanTranscriptText } from '../../shared/transcriptText.js';
 import { getYtDlpNetworkArgs, youtubeFetch } from './youtubeNetwork.js';
+import {
+  getSearchRegionCode,
+  getSubtitleLanguageRank,
+  getSubtitleVariants,
+  getYtDlpSubtitlePatterns,
+  isExcludedLanguageVariant,
+  isLanguageMatch
+} from './languagePolicy.js';
 
 const execFile = promisify(execFileCallback);
 const TRANSCRIPT_TIMEOUT_MS = 60_000;
@@ -44,23 +52,12 @@ async function fetchYouTubeJson(endpoint, params, apiKey) {
   return data;
 }
 
-function isLanguageMatch(language, expectedLanguage) {
-  if (typeof language !== 'string' || !language.trim()) return false;
-  const normalize = (value) => value.toLowerCase().replace(/_/g, '-').split('-')[0];
-  return normalize(language) === normalize(expectedLanguage);
-}
-
-function getLanguageVariants(language) {
-  const normalized = language.trim().replace(/_/g, '-');
-  const base = normalized.split('-')[0].toLowerCase();
-  if (base === 'pt') return ['pt', 'pt-BR', 'pt-PT'];
-  return [...new Set([normalized, base])];
-}
-
 function isNativeVideo(snippet, lang) {
   const declaredLanguages = [snippet?.defaultLanguage, snippet?.defaultAudioLanguage]
     .filter((language) => typeof language === 'string' && language.trim());
 
+  // Si cualquiera de los idiomas declarados es una variante excluida (pt-PT), se rechaza.
+  if (declaredLanguages.some((language) => isExcludedLanguageVariant(language, lang))) return false;
   return declaredLanguages.length === 0
     || declaredLanguages.some((language) => isLanguageMatch(language, lang));
 }
@@ -196,9 +193,7 @@ function scheduleTranscriptRequest(request) {
 async function downloadTranscript(videoId, language) {
   const directory = await mkdtemp(join(tmpdir(), 'cliplex-yt-dlp-'));
   const outputTemplate = join(directory, '%(id)s.%(ext)s');
-  const subtitleLanguages = [...new Set(
-    getLanguageVariants(language).flatMap((variant) => [variant, `${variant}.*`])
-  )].join(',');
+  const subtitleLanguages = getYtDlpSubtitlePatterns(language);
 
   try {
     await execFile(resolveYtDlpPath(), [
@@ -215,16 +210,22 @@ async function downloadTranscript(videoId, language) {
       `https://www.youtube.com/watch?v=${videoId}`
     ], { timeout: TRANSCRIPT_TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024 });
 
+    // Archivos `${videoId}.${idioma}.vtt`: se elige el de mayor preferencia (pt-BR antes que pt).
     const subtitleFile = (await readdir(directory))
-      .filter((file) => file.endsWith('.vtt'))
-      .sort()[0];
+      .filter((file) => file.startsWith(`${videoId}.`) && file.endsWith('.vtt'))
+      .map((file) => {
+        const fileLanguage = file.slice(videoId.length + 1, -'.vtt'.length);
+        return { file, fileLanguage, rank: getSubtitleLanguageRank(fileLanguage, language) };
+      })
+      .filter(({ rank }) => rank !== null)
+      .sort((left, right) => left.rank - right.rank || left.file.localeCompare(right.file))[0];
     const transcript = subtitleFile
-      ? normalizeTranscriptSegments(parseWebVtt(await readFile(join(directory, subtitleFile), 'utf8')))
+      ? normalizeTranscriptSegments(parseWebVtt(await readFile(join(directory, subtitleFile.file), 'utf8')))
       : null;
     if (!transcript) throw new Error(`yt-dlp no encontró subtítulos en ${language} para ${videoId}.`);
     transcriptCircuitFailures = 0;
-    console.info(`[yt-dlp] ${videoId}: transcripción recuperada en ${language} (${transcript.length} segmentos).`);
-    return transcript;
+    console.info(`[yt-dlp] ${videoId}: transcripción recuperada en ${subtitleFile.fileLanguage} (${transcript.length} segmentos).`);
+    return { transcript, language: subtitleFile.fileLanguage.replace(/-orig$/, '') };
   } catch (error) {
     const detail = error.stderr?.toString().trim() || error.message;
     const rateLimited = isRateLimitError(error);
@@ -258,7 +259,8 @@ function requestTranscript(videoId, language) {
     if (circuitError) throw circuitError;
 
     try {
-      for (const variant of getLanguageVariants(language)) {
+      // Coincidencia exacta de pista: 'pt-BR' y luego 'pt'; nunca 'pt-PT'.
+      for (const variant of getSubtitleVariants(language)) {
         try {
           const transcript = normalizeLibraryTranscript(
             await fetchTranscriptFromLibrary(videoId, {
@@ -272,7 +274,7 @@ function requestTranscript(videoId, language) {
           if (transcript) {
             transcriptCircuitFailures = 0;
             console.info(`[youtube-transcript] ${videoId}: subtítulos disponibles en ${variant} (${transcript.length} segmentos).`);
-            return transcript;
+            return { transcript, language: variant };
           }
           console.info(`[youtube-transcript] ${videoId}: sin segmentos en ${variant}; pruebo la siguiente variante.`);
         } catch (error) {
@@ -476,7 +478,8 @@ async function getCachedTranscript(config, videoId) {
   if (!transcript) return null;
   return {
     transcript,
-    matches: Array.isArray(payload.matches) ? payload.matches : []
+    matches: Array.isArray(payload.matches) ? payload.matches : [],
+    transcriptLanguage: typeof payload.transcriptLanguage === 'string' ? payload.transcriptLanguage : undefined
   };
 }
 
@@ -510,12 +513,66 @@ function createCachedClip(payload, word, transcript, storedMatch) {
   return buildClip(payload, transcript, window);
 }
 
-async function findCachedClipsForWord(word, lang) {
-  const config = getQdrantConfig();
-  await ensureQdrantCollection(config);
-  const clips = new Map();
-  let offset;
+// Decide si un punto de Qdrant produce un clip para la palabra e idioma.
+// `message` se usa para los logs de diagnóstico.
+function evaluateCachedPoint(point, word, lang) {
+  const payload = point.payload || {};
+  if (typeof payload.videoId !== 'string') {
+    return { status: 'invalid', message: `punto ${point.id}: descartado para "${word}"; falta videoId.` };
+  }
+  const transcript = normalizeTranscriptSegments(payload.transcript);
+  if (!transcript) {
+    return { status: 'invalid', message: `${payload.videoId}: descartada; no hay segmentos válidos para "${word}".` };
+  }
 
+  const matches = Array.isArray(payload.matches) ? payload.matches : [];
+  const hasWordMatch = matches.some((match) => (
+    areWordVariantsEquivalent(match.word || '', word)
+    && typeof match.language === 'string'
+    && match.language.split(/[-_]/)[0].toLowerCase() === lang.split(/[-_]/)[0].toLowerCase()
+  ));
+  const containsWord = transcript.some((line) => transcriptContainsWord(line.text, createWordRegex(word)));
+
+  // Compatibilidad: los puntos antiguos guardan solo `language: 'pt'` y se aceptan.
+  // Los nuevos guardan además la pista real (`transcriptLanguage`) y se rechaza pt-PT.
+  if (
+    isExcludedLanguageVariant(payload.transcriptLanguage, lang)
+    || isExcludedLanguageVariant(payload.language, lang)
+  ) {
+    return {
+      status: 'excluded',
+      payload,
+      relatedToWord: hasWordMatch || containsWord,
+      message: `${payload.videoId}: descartada para "${word}"; variante excluida (${payload.transcriptLanguage || payload.language}).`
+    };
+  }
+
+  const storedMatch = matches.find((match) => (
+    areWordVariantsEquivalent(match.word || '', word)
+    && isLanguageMatch(match.language, lang)
+  ));
+  const hasKnownLanguage = typeof payload.language === 'string'
+    || matches.some((match) => typeof match.language === 'string');
+  const hasLanguage = isLanguageMatch(payload.language, lang)
+    || matches.some((match) => isLanguageMatch(match.language, lang))
+    || !hasKnownLanguage;
+  if (!storedMatch && !hasLanguage) {
+    return {
+      status: 'incompatible',
+      payload,
+      relatedToWord: hasWordMatch,
+      message: `${payload.videoId}: descartada para "${word}"; idioma guardado incompatible con ${lang}.`
+    };
+  }
+
+  const clip = createCachedClip(payload, word, transcript, storedMatch);
+  return clip
+    ? { status: 'clip', clip, payload, relatedToWord: true, message: `${payload.videoId}: clip recuperado para "${word}" desde Qdrant.` }
+    : { status: 'no-match', payload, relatedToWord: hasWordMatch, message: `${payload.videoId}: transcripción guardada sin coincidencia para "${word}".` };
+}
+
+async function scrollQdrantPoints(config, onPage) {
+  let offset;
   do {
     const data = await qdrantRequest(config, '/points/scroll', {
       method: 'POST',
@@ -526,49 +583,70 @@ async function findCachedClipsForWord(word, lang) {
         ...(offset === undefined ? {} : { offset })
       }
     });
-
-    for (const point of data?.result?.points || []) {
-      const payload = point.payload || {};
-      if (typeof payload.videoId !== 'string') {
-        console.info(`[Transcript cache] punto ${point.id}: descartado para "${word}"; falta videoId.`);
-        continue;
-      }
-      const transcript = normalizeTranscriptSegments(payload.transcript);
-      if (!transcript) {
-        console.info(`[Transcript cache] ${payload.videoId}: descartada; no hay segmentos válidos para "${word}".`);
-        continue;
-      }
-
-      const matches = Array.isArray(payload.matches) ? payload.matches : [];
-      const storedMatch = matches.find((match) => (
-        areWordVariantsEquivalent(match.word || '', word)
-        && isLanguageMatch(match.language, lang)
-      ));
-      const hasKnownLanguage = typeof payload.language === 'string'
-        || matches.some((match) => typeof match.language === 'string');
-      const hasLanguage = isLanguageMatch(payload.language, lang)
-        || matches.some((match) => isLanguageMatch(match.language, lang))
-        || !hasKnownLanguage;
-      if (!storedMatch && !hasLanguage) {
-        console.info(`[Transcript cache] ${payload.videoId}: descartada para "${word}"; idioma guardado incompatible con ${lang}.`);
-        continue;
-      }
-
-      const clip = createCachedClip(payload, word, transcript, storedMatch);
-      if (clip) {
-        clips.set(`${clip.videoId}:${clip.startSec}`, clip);
-        console.info(`[Transcript cache] ${payload.videoId}: clip recuperado para "${word}" desde Qdrant.`);
-      } else {
-        console.info(`[Transcript cache] ${payload.videoId}: transcripción guardada sin coincidencia para "${word}".`);
-      }
-      if (clips.size >= CLIP_RESULT_LIMIT) break;
-    }
-
+    const shouldStop = onPage(data?.result?.points || []);
     offset = data?.result?.next_page_offset;
-  } while (offset !== undefined && offset !== null && clips.size < CLIP_RESULT_LIMIT);
+    if (shouldStop) break;
+  } while (offset !== undefined && offset !== null);
+}
+
+async function findCachedClipsForWord(word, lang) {
+  const config = getQdrantConfig();
+  await ensureQdrantCollection(config);
+  const clips = new Map();
+
+  await scrollQdrantPoints(config, (points) => {
+    for (const point of points) {
+      const result = evaluateCachedPoint(point, word, lang);
+      console.info(`[Transcript cache] ${result.message}`);
+      if (result.clip) clips.set(`${result.clip.videoId}:${result.clip.startSec}`, result.clip);
+      if (clips.size >= CLIP_RESULT_LIMIT) return true;
+    }
+    return false;
+  });
 
   console.info(`[Diagnóstico caché] palabra="${word}" idioma=${lang} clipsRecuperados=${clips.size} límite=${CLIP_RESULT_LIMIT}.`);
   return shuffleClips([...clips.values()]);
+}
+
+/**
+ * Borra de Qdrant los videos relacionados con una palabra e idioma: los que producen clips
+ * para ella, los que tienen un intervalo guardado para ella y las transcripciones excluidas
+ * (p. ej. pt-PT) que la contienen. Se borra el punto completo (transcripción + intervalos),
+ * porque con solo quitar el intervalo la misma transcripción volvería a generar el clip.
+ */
+export async function purgeCachedWord(word, lang, { dryRun = false } = {}) {
+  const config = getQdrantConfig();
+  await ensureQdrantCollection(config);
+  const selected = [];
+
+  await scrollQdrantPoints(config, (points) => {
+    for (const point of points) {
+      const result = evaluateCachedPoint(point, word, lang);
+      if (!result.relatedToWord) continue;
+      const otherWords = (result.payload.matches || [])
+        .filter((match) => !areWordVariantsEquivalent(match.word || '', word))
+        .map((match) => `${match.word}(${match.language})`);
+      selected.push({
+        id: point.id,
+        videoId: result.payload.videoId,
+        title: result.payload.title || '',
+        transcriptLanguage: result.payload.transcriptLanguage || result.payload.language || 'desconocido',
+        reason: result.status,
+        otherWords
+      });
+    }
+    return false;
+  });
+
+  if (!dryRun) {
+    for (let index = 0; index < selected.length; index += 100) {
+      await qdrantRequest(config, '/points/delete?wait=true', {
+        method: 'POST',
+        body: { points: selected.slice(index, index + 100).map(({ id }) => id) }
+      });
+    }
+  }
+  return selected;
 }
 
 async function getCachedFallback(word, lang) {
@@ -650,7 +728,10 @@ async function findLiveClipsForWord(word, lang = 'en') {
   }
 
   const relevanceLanguage = lang.trim().replace(/_/g, '-').split('-')[0];
-  console.info(`[Diagnóstico búsqueda] inicio palabra="${word}" idiomaObjetivo=${relevanceLanguage}.`);
+  // Portugués: resultados de Brasil (regionCode=BR).
+  const regionCode = getSearchRegionCode(relevanceLanguage);
+  const regionParams = regionCode ? { regionCode } : {};
+  console.info(`[Diagnóstico búsqueda] inicio palabra="${word}" idiomaObjetivo=${relevanceLanguage} región=${regionCode || '-'}.`);
   const searchData = await fetchYouTubeJson(
     'https://www.googleapis.com/youtube/v3/search',
     {
@@ -658,6 +739,7 @@ async function findLiveClipsForWord(word, lang = 'en') {
       type: 'video',
       videoCaption: 'closedCaption',
       relevanceLanguage,
+      ...regionParams,
       maxResults: String(SEARCH_RESULT_LIMIT),
       q: word
     },
@@ -690,6 +772,7 @@ async function findLiveClipsForWord(word, lang = 'en') {
         part: 'snippet',
         type: 'video',
         relevanceLanguage,
+        ...regionParams,
         maxResults: String(SEARCH_RESULT_LIMIT),
         q: word
       },
@@ -769,17 +852,20 @@ async function findLiveClipsForWord(word, lang = 'en') {
         }
       }
 
+      if (isExcludedLanguageVariant(cachedTranscript?.transcriptLanguage, lang)) cachedTranscript = null;
       let transcript = cachedTranscript?.transcript;
       let matches = cachedTranscript?.matches || [];
+      let transcriptLanguage = cachedTranscript?.transcriptLanguage;
       if (transcript) {
         console.info(`[Transcript cache] ${videoId}: HIT, ${transcript.length} segmentos disponibles.`);
       } else {
         console.info(`[Transcript cache] ${videoId}: MISS${qdrantAvailable ? '' : ' (Qdrant no disponible)'}; pruebo youtube-transcript y luego yt-dlp.`);
-        transcript = await requestTranscript(videoId, lang);
+        ({ transcript, language: transcriptLanguage } = await requestTranscript(videoId, lang));
         if (transcript && qdrantAvailable) {
           try {
             await cacheTranscript(qdrantConfig, videoId, transcript, matches, {
               language: lang,
+              transcriptLanguage,
               title: snippet.title,
               channelTitle: snippet.channelTitle
             });
@@ -827,6 +913,7 @@ async function findLiveClipsForWord(word, lang = 'en') {
         try {
           await cacheTranscript(qdrantConfig, videoId, transcript, updatedMatches, {
             language: lang,
+            ...(transcriptLanguage ? { transcriptLanguage } : {}),
             title: snippet.title,
             channelTitle: snippet.channelTitle
           });
