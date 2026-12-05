@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { execFile as execFileCallback } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -17,6 +16,8 @@ import {
   isLanguageMatch
 } from './languagePolicy.js';
 import { getWordVariants } from './wordVariants.js';
+import { getQdrantConfig, getVideoPointId as getTranscriptPointId, qdrantRequest } from './qdrantClient.js';
+import { getBannedVideoIds, withoutBannedClips } from './bannedVideos.js';
 
 const execFile = promisify(execFileCallback);
 const TRANSCRIPT_TIMEOUT_MS = 60_000;
@@ -428,50 +429,6 @@ function normalizeLibraryTranscript(value) {
   })));
 }
 
-function getQdrantConfig() {
-  const url = process.env.QDRANT_URL;
-  if (!url) {
-    const error = new Error('Falta QDRANT_URL en la configuración del servidor.');
-    error.status = 503;
-    throw error;
-  }
-
-  return {
-    url: url.replace(/\/+$/, ''),
-    apiKey: process.env.QDRANT_API_KEY,
-    collection: process.env.QDRANT_COLLECTION || 'youtube-transcripts'
-  };
-}
-        transcriptCircuitFailures = 0;
-
-async function qdrantRequest(config, path, { method = 'GET', body, allowNotFound = false, allowConflict = false } = {}) {
-  const response = await fetch(
-    `${config.url}/collections/${encodeURIComponent(config.collection)}${path}`,
-    {
-      method,
-      headers: {
-        ...(config.apiKey ? { 'api-key': config.apiKey } : {}),
-        ...(body ? { 'Content-Type': 'application/json' } : {})
-      },
-      ...(body ? { body: JSON.stringify(body) } : {})
-    }
-  );
-  const data = await response.json().catch(() => null);
-
-  if (allowNotFound && response.status === 404) return null;
-  if (allowConflict && response.status === 409) {
-    return data;
-  }
-  if (!response.ok) {
-    const error = new Error(
-      data?.status?.error || data?.result?.error || `Qdrant request failed (${response.status}).`
-    );
-    error.status = 503;
-    throw error;
-  }
-  return data;
-}
-
 let qdrantCollectionReady;
 
 async function ensureQdrantCollection(config) {
@@ -491,14 +448,6 @@ async function ensureQdrantCollection(config) {
     });
   }
   await qdrantCollectionReady;
-}
-
-function getTranscriptPointId(videoId) {
-  const hash = createHash('sha256').update(videoId).digest('hex').slice(0, 32).split('');
-  hash[12] = '5';
-  hash[16] = ((parseInt(hash[16], 16) & 0x3) | 0x8).toString(16);
-  const id = hash.join('');
-  return `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`;
 }
 
 async function getCachedTranscript(config, videoId) {
@@ -630,13 +579,14 @@ async function scrollQdrantPoints(config, onPage) {
   } while (offset !== undefined && offset !== null);
 }
 
-async function findCachedClipsForWord(word, lang, matcher = createWordMatcher(word)) {
+async function findCachedClipsForWord(word, lang, matcher = createWordMatcher(word), bannedIds = new Set()) {
   const config = getQdrantConfig();
   await ensureQdrantCollection(config);
   const clips = new Map();
 
   await scrollQdrantPoints(config, (points) => {
     for (const point of points) {
+      if (bannedIds.has(point.payload?.videoId)) continue;
       const result = evaluateCachedPoint(point, word, lang, matcher);
       console.info(`[Transcript cache] ${result.message}`);
       if (result.clip) clips.set(`${result.clip.videoId}:${result.clip.startSec}`, result.clip);
@@ -693,9 +643,31 @@ export async function purgeCachedWord(word, lang, { dryRun = false } = {}) {
   return selected;
 }
 
-async function getCachedFallback(word, lang, matcher) {
+/**
+ * Palabras que tienen clips guardados en Qdrant: [{ word, lang }] (sin duplicados).
+ * Las usa `npm run refresh-videos` cuando no se le pasan palabras.
+ */
+export async function listCachedWords() {
+  const config = getQdrantConfig();
+  await ensureQdrantCollection(config);
+  const words = new Map();
+  await scrollQdrantPoints(config, (points) => {
+    for (const point of points) {
+      for (const match of Array.isArray(point.payload?.matches) ? point.payload.matches : []) {
+        if (typeof match?.word !== 'string' || typeof match?.language !== 'string' || !match.word.trim()) continue;
+        const lang = match.language.split(/[-_]/)[0].toLowerCase();
+        const word = match.word.trim().toLocaleLowerCase();
+        words.set(`${lang}:${word}`, { word, lang });
+      }
+    }
+    return false;
+  });
+  return [...words.values()].sort((a, b) => a.lang.localeCompare(b.lang) || a.word.localeCompare(b.word));
+}
+
+async function getCachedFallback(word, lang, matcher, bannedIds) {
   try {
-    return await findCachedClipsForWord(word, lang, matcher);
+    return await findCachedClipsForWord(word, lang, matcher, bannedIds);
   } catch (error) {
     console.warn(`[Transcript cache] No se pudo buscar respaldo para "${word}": ${error.message}`);
     return [];
@@ -720,9 +692,10 @@ async function fetchVideoDetails(videoIds, apiKey) {
   return details;
 }
 
-function filterEligibleCandidates(candidates, videoDetails, lang, word, source) {
+function filterEligibleCandidates(candidates, videoDetails, lang, word, source, bannedIds = new Set()) {
   let languageMismatchCount = 0;
   let missingVideoIdCount = 0;
+  let bannedCount = 0;
   const eligible = [];
 
   candidates.forEach((item) => {
@@ -730,6 +703,11 @@ function filterEligibleCandidates(candidates, videoDetails, lang, word, source) 
     if (!videoId) {
       missingVideoIdCount += 1;
       console.info(`[YouTube API] ${source}: se descarta un resultado sin videoId para "${word}".`);
+      return;
+    }
+    // Videos eliminados por el usuario: prohibidos para siempre (ni transcripción ni caché).
+    if (bannedIds.has(videoId)) {
+      bannedCount += 1;
       return;
     }
 
@@ -757,13 +735,13 @@ function filterEligibleCandidates(candidates, videoDetails, lang, word, source) 
   console.info(
     `[Diagnóstico candidatos] palabra="${word}" idioma=${lang} fuente="${source}" `
     + `total=${candidates.length} aptos=${eligible.length} `
-    + `idiomaRechazado=${languageMismatchCount} sinVideoId=${missingVideoIdCount}.`
+    + `idiomaRechazado=${languageMismatchCount} sinVideoId=${missingVideoIdCount} prohibidos=${bannedCount}.`
   );
 
   return { eligible, languageMismatchCount };
 }
 
-async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatcher(word)) {
+async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatcher(word), bannedIds = new Set()) {
   const apiKey = process.env.YOUTUBE_API_KEY;
   if (!apiKey) {
     const error = new Error('Falta YOUTUBE_API_KEY en cliplex/.env.');
@@ -801,7 +779,8 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
     initialVideoDetails,
     relevanceLanguage,
     word,
-    'búsqueda con captions'
+    'búsqueda con captions',
+    bannedIds
   );
   const eligibleCandidates = [...initialFilter.eligible];
   let languageMismatchCount = initialFilter.languageMismatchCount;
@@ -842,7 +821,8 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
         expandedVideoDetails,
         relevanceLanguage,
         word,
-        'búsqueda ampliada'
+        'búsqueda ampliada',
+        bannedIds
       );
       eligibleCandidates.push(...expandedFilter.eligible);
       languageMismatchCount += expandedFilter.languageMismatchCount;
@@ -1017,7 +997,8 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
           await fetchVideoDetails(variantCandidates.map((item) => item.id.videoId), apiKey),
           relevanceLanguage,
           word,
-          'búsqueda de variantes'
+          'búsqueda de variantes',
+          bannedIds
         );
         languageMismatchCount += variantFilter.languageMismatchCount;
         eligibleCandidates.push(...variantFilter.eligible);
@@ -1060,7 +1041,7 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
   }
 
   if (transcriptFailures > 0) {
-    const cachedClips = await getCachedFallback(word, lang, matcher);
+    const cachedClips = await getCachedFallback(word, lang, matcher, bannedIds);
     const combined = new Map(matchedClips.map((clip) => [`${clip.videoId}:${clip.startSec}`, clip]));
     cachedClips.forEach((clip) => combined.set(`${clip.videoId}:${clip.startSec}`, clip));
     return prioritizeExactMatches([...combined.values()]).slice(0, CLIP_RESULT_LIMIT);
@@ -1070,12 +1051,18 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
 }
 
 export async function findClipsForWord(word, lang = 'en') {
+  return withoutBannedClips(await findClipsExcludingBanned(word, lang), await getBannedVideoIds());
+}
+
+// Si no se puede leer la lista de prohibidos, la búsqueda falla: nunca se arriesga a traerlos.
+async function findClipsExcludingBanned(word, lang) {
+  const bannedIds = await getBannedVideoIds();
   const { variants } = await getWordVariants(word, lang);
   const matcher = createWordMatcher(word, variants);
   if (variants.length) {
     console.info(`[Diagnóstico búsqueda] palabra="${word}" idioma=${lang} variantes=${variants.join(', ')}.`);
   }
-  const cachedClips = await getCachedFallback(word, lang, matcher);
+  const cachedClips = await getCachedFallback(word, lang, matcher, bannedIds);
   if (cachedClips.length >= CLIP_RESULT_LIMIT) {
     console.info(`[Diagnóstico búsqueda] fin palabra="${word}" idioma=${lang} fuente=Qdrant cacheados=${cachedClips.length} clipsDevueltos=${CLIP_RESULT_LIMIT}.`);
     return cachedClips.slice(0, CLIP_RESULT_LIMIT);
@@ -1084,7 +1071,7 @@ export async function findClipsForWord(word, lang = 'en') {
   console.info(`[Diagnóstico búsqueda] palabra="${word}" idioma=${lang} cacheados=${cachedClips.length}; inicio de búsqueda complementaria en YouTube.`);
 
   try {
-    const liveClips = await findLiveClipsForWord(word, lang, matcher);
+    const liveClips = await findLiveClipsForWord(word, lang, matcher, bannedIds);
     const combined = new Map(cachedClips.map((clip) => [`${clip.videoId}:${clip.startSec}`, clip]));
     liveClips.forEach((clip) => {
       const key = `${clip.videoId}:${clip.startSec}`;

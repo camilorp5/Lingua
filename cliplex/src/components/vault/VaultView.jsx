@@ -2,12 +2,11 @@ import { useState } from 'react';
 
 export default function VaultView({
   words,
-  languages,
+  language,
   targetLang,
   uiLang,
   translations,
   onAdd,
-  onLanguageChange,
   onSearchAndMix,
   isSearching,
   onRemove
@@ -51,21 +50,12 @@ export default function VaultView({
           <h2 className="text-lg font-black text-white">{translations.vault}</h2>
           <p className="text-xs text-slate-400">{words.length} palabras guardadas</p>
         </div>
-        <select
-          aria-label="Idioma de la bóveda"
-          value={targetLang}
-          onChange={(event) => {
-            setSelectedWords([]);
-            onLanguageChange(event.target.value);
-          }}
-          className="max-w-36 rounded-xl border border-slate-700 bg-slate-900 px-2 py-2 text-xs text-white"
-        >
-          {languages.map((language) => (
-            <option key={language.code} value={language.code}>
-              {language.flag} {language.name}
-            </option>
-          ))}
-        </select>
+        {/* Idioma de la bóveda: el idioma destino elegido en el menú general de la app. */}
+        {language && (
+          <span className="shrink-0 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-slate-300">
+            {language.flag} {language.name}
+          </span>
+        )}
       </header>
 
       <form onSubmit={addWord} className="flex gap-2">

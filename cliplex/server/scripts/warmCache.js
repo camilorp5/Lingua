@@ -19,6 +19,7 @@ import { findClipsForWord, purgeCachedWord } from '../services/youtubeService.js
 import { getWordVariants } from '../services/wordVariants.js';
 import { resolveAppLanguage } from '../services/languagePolicy.js';
 import { purgeSearchCacheForWord } from '../cache/searchCache.js';
+import { purgeRemoteServers } from './lib/remoteCache.js';
 
 const USAGE = 'Uso: npm run warm-cache -- --lang <código> [--refresh|--force] [--dry-run] <palabra> [palabra...]';
 
@@ -40,37 +41,6 @@ function parseArgs(argv) {
     }
   }
   return options;
-}
-
-async function purgeRemoteServers(word, lang) {
-  const urls = (process.env.CLIPLEX_ADMIN_URLS || '')
-    .split(',')
-    .map((url) => url.trim().replace(/\/+$/, ''))
-    .filter(Boolean);
-  if (!urls.length) return;
-  if (!process.env.ADMIN_TOKEN) {
-    console.warn('  ! CLIPLEX_ADMIN_URLS está definido pero falta ADMIN_TOKEN; no se limpian servidores.');
-    return;
-  }
-
-  for (const url of urls) {
-    try {
-      const response = await fetch(`${url}/api/admin/purge-word`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${process.env.ADMIN_TOKEN}`
-        },
-        body: JSON.stringify({ word, targetLang: lang }),
-        signal: AbortSignal.timeout(30_000)
-      });
-      const data = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
-      console.log(`  · ${url}: ${data.deletedSearches} búsquedas borradas.`);
-    } catch (error) {
-      console.warn(`  ! ${url}: no se pudo limpiar la caché (${error.message}).`);
-    }
-  }
 }
 
 async function refreshWord(word, lang, dryRun) {

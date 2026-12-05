@@ -102,6 +102,21 @@ export async function blockClip({ profileId, word, targetLang, videoId }) {
 }
 
 /**
+ * Envía al servidor los videos eliminados guardados en este navegador para que queden
+ * prohibidos en la lista global (no se vuelven a mostrar, cachear ni descargar).
+ */
+export async function syncBannedVideos(videos) {
+  const res = await fetch(`${API_BASE_URL}/api/clips/banned`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ videos }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || `Error HTTP ${res.status}`);
+  return data;
+}
+
+/**
  * Significado y frase de ejemplo por defecto para la flashcard, en el idioma de la palabra.
  * Lanza un error si el backend no pudo generarlos (sin Groq, límite de uso, red...).
  */

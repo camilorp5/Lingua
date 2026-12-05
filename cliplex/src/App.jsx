@@ -59,7 +59,6 @@ export default function App() {
   const [clipRemovalError, setClipRemovalError] = useState('');
   const [uiLang, setUiLang] = useState('es');
   const [targetLang, setTargetLang] = useState('en');
-  const [vaultLanguage, setVaultLanguage] = useState('en');
   const [mixedClips, setMixedClips] = useState([]);
   const [isSearchingVault, setIsSearchingVault] = useState(false);
   const [vaultSearchError, setVaultSearchError] = useState('');
@@ -114,7 +113,9 @@ export default function App() {
     storageError
   } = useVault(activeProfileId, profiles[0]?.id);
   const { requestCard, getCardStatus } = useCardGeneration(setGeneratedCard, activeProfileId);
-  const { isVideoBlocked, blockVideo } = useBlockedVideos(activeProfileId);
+  const { isVideoBlocked, blockVideo } = useBlockedVideos(activeProfileId, { enabled: hasChosenProfile });
+  // La bóveda que se muestra es siempre la del idioma destino elegido en el menú general.
+  const vaultLanguage = targetLang;
   const vaultWords = vaults[vaultLanguage] || EMPTY_VAULT;
   const translations = UI_TRANSLATIONS[uiLang] || UI_TRANSLATIONS.es;
 
@@ -165,14 +166,14 @@ export default function App() {
     if (
       !hasChosenProfile
       || !currentWord?.word
-      || (vaultWords.length > 0 && targetLang === vaultLanguage)
+      || vaultWords.length > 0
     ) {
       return undefined;
     }
     const controller = new AbortController();
     loadWordClips(currentWord.word, controller.signal);
     return () => controller.abort();
-  }, [currentWord?.word, hasChosenProfile, loadWordClips, targetLang, vaultLanguage, vaultWords.length]);
+  }, [currentWord?.word, hasChosenProfile, loadWordClips, vaultWords.length]);
 
   // Flashcards: al añadir una palabra se genera (con Groq) su significado y un ejemplo en el
   // idioma de la palabra. El guardado no espera a la IA; el contenido llega después.
@@ -200,8 +201,7 @@ export default function App() {
   useEffect(() => {
     if (!hasChosenProfile) return;
     preloadPronunciations(targetLang);
-    if (vaultLanguage !== targetLang) preloadPronunciations(vaultLanguage);
-  }, [hasChosenProfile, targetLang, vaultLanguage]);
+  }, [hasChosenProfile, targetLang]);
 
   // Pronunciación de una palabra: primero el audio local (server/audio/pronunciations/<idioma>/),
   // y si no existe, la voz del navegador como hasta ahora.
@@ -303,7 +303,6 @@ export default function App() {
     setIsSearchingVault(true);
     setVaultSearchError('');
     setMixedClips((current) => (current.length ? current : currentWordClips));
-    setVaultLanguage(language);
     setTargetLang(language);
     if (activateFeed) setActiveTab('immersion');
     try {
@@ -447,7 +446,6 @@ export default function App() {
       resetDeck();
       setMixedClips([]);
       setTargetLang(patch.learningLanguages[0]);
-      setVaultLanguage(patch.learningLanguages[0]);
     }
   }
 
@@ -463,7 +461,6 @@ export default function App() {
     resetDeck();
     setMixedClips([]);
     setTargetLang(nextLanguage);
-    setVaultLanguage(nextLanguage);
   }
 
   function handleProfileCreate(name) {
@@ -499,7 +496,6 @@ export default function App() {
                 resetDeck();
                 setMixedClips([]);
                 setTargetLang(language);
-                setVaultLanguage(language);
               }}
               onUiLanguageChange={setUiLang}
             />
@@ -579,13 +575,13 @@ export default function App() {
               )}
               {activeTab === 'vault' && (
                 <VaultView
+                  key={`${activeProfileId}:${vaultLanguage}`}
                   words={vaultWords}
-                  languages={LANGUAGES}
+                  language={LANGUAGES.find((language) => language.code === vaultLanguage)}
                   targetLang={vaultLanguage}
                   uiLang={uiLang}
                   translations={translations}
                   onAdd={addWordToVault}
-                  onLanguageChange={setVaultLanguage}
                   onSearchAndMix={searchAndMixVaultClips}
                   isSearching={isSearchingVault}
                   onRemove={(word) => removeWord(word.word, vaultLanguage)}

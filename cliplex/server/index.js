@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
 import { findClipsForWord } from './services/youtubeService.js';
+import { banVideos, getBannedVideoIds } from './services/bannedVideos.js';
 import { logYouTubeNetworkConfig } from './services/youtubeNetwork.js';
 import { resolveAppLanguage } from './services/languagePolicy.js';
 import { FLASHCARD_LANGUAGES, getFlashcardContent, isValidFlashcardWord } from './services/flashcardContent.js';
@@ -47,6 +48,16 @@ async function getBlockedVideoIds(profileId, targetLang, normalizedWord) {
   return new Set(Array.isArray(blocked) ? blocked : []);
 }
 
+// Une los videos eliminados por el perfil con la lista global de prohibidos.
+async function getExcludedVideoIds(profileId, targetLang, normalizedWord) {
+  const [blocked, banned] = await Promise.all([
+    getBlockedVideoIds(profileId, targetLang, normalizedWord),
+    getBannedVideoIds()
+  ]);
+  banned.forEach((videoId) => blocked.add(videoId));
+  return blocked;
+}
+
 function filterBlockedResponse(response, blockedIds, word) {
   if (!blockedIds.size || response.status !== 200 || !Array.isArray(response.body)) return response;
   const clips = response.body.filter((clip) => !blockedIds.has(clip.videoId));
@@ -79,7 +90,7 @@ app.get('/api/clips', async (req, res) => {
   const cacheKey = getSearchCacheKey(targetLang, normalizedWord);
 
   try {
-    const blockedIds = await getBlockedVideoIds(profileId, targetLang, normalizedWord);
+    const blockedIds = await getExcludedVideoIds(profileId, targetLang, normalizedWord);
     const cachedResponse = await getCachedValue('searches', cacheKey);
     // Una entrada vaciada al eliminar videos se trata como ausente para volver a buscar.
     const isEmptyCachedList = cachedResponse?.status === 200
@@ -156,11 +167,41 @@ app.post('/api/clips/block', async (req, res) => {
         : cached
     ));
 
-    console.log(`[Server] Video ${videoId} bloqueado para "${normalizedWord}" (${targetLang}) en perfil ${profileId}`);
+    // Prohibido para siempre y para todas las palabras: no se vuelve a mostrar, cachear ni descargar.
+    await banVideos([{ videoId, word: normalizedWord, lang: targetLang, source: 'app' }]);
+
+    console.log(`[Server] Video ${videoId} eliminado ("${normalizedWord}", ${targetLang}, perfil ${profileId}) y prohibido.`);
     return res.json({ ok: true });
   } catch (err) {
     console.error('[Server] Error en /api/clips/block:', err);
     return res.status(500).json({ error: 'No se pudo eliminar el video' });
+  }
+});
+
+// Sincroniza los videos eliminados que el navegador tiene guardados (incluidos los eliminados
+// antes de existir la lista global) para que queden prohibidos en todos los servidores.
+const MAX_SYNC_VIDEOS = 1000;
+app.post('/api/clips/banned', async (req, res) => {
+  const videos = req.body?.videos;
+  if (!Array.isArray(videos) || videos.length > MAX_SYNC_VIDEOS) {
+    return res.status(400).json({ error: `Envía una lista de hasta ${MAX_SYNC_VIDEOS} videos.` });
+  }
+  const entries = videos
+    .filter((video) => typeof video?.videoId === 'string' && VIDEO_ID_PATTERN.test(video.videoId))
+    .map((video) => ({
+      videoId: video.videoId,
+      word: typeof video.word === 'string' ? normalizeSearchWord(video.word) : undefined,
+      lang: resolveAppLanguage(video.targetLang ?? '') || undefined,
+      source: 'browser-sync'
+    }));
+
+  try {
+    const added = await banVideos(entries);
+    if (added.length) console.log(`[Server] ${added.length} videos eliminados sincronizados como prohibidos.`);
+    return res.json({ ok: true, received: entries.length, added: added.length });
+  } catch (err) {
+    console.error('[Server] Error en /api/clips/banned:', err);
+    return res.status(503).json({ error: 'No se pudo guardar la lista de videos prohibidos' });
   }
 });
 
