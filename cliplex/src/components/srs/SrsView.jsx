@@ -131,7 +131,7 @@ export default function SrsView({ words, languageName, uiLang, translations, onS
                 content={practiceContent}
                 flipped={flipped}
                 onFlip={() => setFlipped((current) => !current)}
-                onSpeak={() => onSpeak(practiceContent.front)}
+                onSpeak={() => onSpeak(practiceWord.word, practiceContent.front)}
               />
               <div className="grid grid-cols-2 gap-2">
                 <button

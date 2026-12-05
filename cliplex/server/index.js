@@ -5,6 +5,12 @@ import cors from 'cors';
 import { findClipsForWord } from './services/youtubeService.js';
 import { logYouTubeNetworkConfig } from './services/youtubeNetwork.js';
 import { resolveAppLanguage } from './services/languagePolicy.js';
+import {
+  AUDIO_CONTENT_TYPES,
+  PRONUNCIATION_LANGUAGES,
+  findPronunciationFile,
+  listPronunciationWords
+} from './services/pronunciationAudio.js';
 import { getSearchCacheKey, normalizeSearchWord, purgeSearchCacheForWord } from './cache/searchCache.js';
 import {
   getCachedValue,
@@ -187,6 +193,43 @@ app.post('/api/admin/purge-word', async (req, res) => {
   } catch (err) {
     console.error('[Server] Error en /api/admin/purge-word:', err);
     return res.status(500).json({ error: 'No se pudo limpiar la caché' });
+  }
+});
+
+// Audios de pronunciación locales (server/audio/pronunciations/<idioma>/<palabra>.<ext>).
+// 404 si no hay audio: el frontend usa entonces la voz del navegador.
+app.get('/api/pronunciations/:lang', async (req, res) => {
+  const lang = resolveAppLanguage(req.params.lang);
+  if (!PRONUNCIATION_LANGUAGES.includes(lang)) {
+    return res.status(400).json({ error: 'Idioma no soportado' });
+  }
+  try {
+    return res.json({ lang, words: await listPronunciationWords(lang) });
+  } catch (err) {
+    console.error('[Server] Error en /api/pronunciations:', err);
+    return res.status(500).json({ error: 'No se pudieron listar los audios' });
+  }
+});
+
+app.get('/api/pronunciations/:lang/:word', async (req, res) => {
+  const lang = resolveAppLanguage(req.params.lang);
+  if (!PRONUNCIATION_LANGUAGES.includes(lang)) {
+    return res.status(400).json({ error: 'Idioma no soportado' });
+  }
+  try {
+    const file = await findPronunciationFile(lang, req.params.word);
+    if (!file) return res.status(404).json({ error: 'No hay audio para esta palabra' });
+    const extension = file.slice(file.lastIndexOf('.')).toLowerCase();
+    return res.sendFile(file, {
+      headers: { 'Content-Type': AUDIO_CONTENT_TYPES[extension] },
+      // Corto para que un audio reemplazado se vea pronto; el navegador revalida con ETag.
+      maxAge: '1h',
+      // La ruta sale del índice (nunca del usuario); se permite aunque algún directorio padre empiece por punto.
+      dotfiles: 'allow'
+    });
+  } catch (err) {
+    console.error('[Server] Error en /api/pronunciations:', err);
+    return res.status(500).json({ error: 'No se pudo leer el audio' });
   }
 });
 

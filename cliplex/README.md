@@ -9,6 +9,7 @@ cliplex/
 ├── .env.example
 ├── server/
 │   ├── index.js
+│   ├── audio/pronunciations/   # en/ es/ pt/ it/ de/ → <palabra>.mp3
 │   ├── services/
 │   │   ├── groqService.js
 │   │   └── youtubeService.js
@@ -35,6 +36,15 @@ In another terminal, run `npm run dev`. The Vite development server proxies `/ap
 
 Without configured API keys, curated local clips remain available. Requests to external services show an error in the corresponding view rather than returning fabricated results.
 
+## Pronunciation audio
+
+Put one recording per word in `server/audio/pronunciations/<lang>/`, named after the word (`pt/saudade.mp3`, `pt/bom dia.mp3`). Supported formats: mp3, m4a, aac, ogg, oga, opus, wav and webm. When the learner taps a word's 🔊 button, the app plays that file. If no file exists, it falls back to the browser's speech synthesis, as before. Full sentences always use speech synthesis. Naming rules are in [`server/audio/pronunciations/README.md`](server/audio/pronunciations/README.md).
+
+- `GET /api/pronunciations/:lang` lists the words that have audio.
+- `GET /api/pronunciations/:lang/:word` serves the file, or returns 404.
+
+The files deploy to Render with the repository. Set `PRONUNCIATIONS_DIR` to use another folder with the same per-language layout.
+
 ## Render deployment
 
 Render service settings (Web Service, Node):
@@ -42,7 +52,7 @@ Render service settings (Web Service, Node):
 - **Root Directory:** `cliplex`
 - **Build Command:** `npm ci && mkdir -p bin && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o bin/yt-dlp && chmod +x bin/yt-dlp`
 - **Start Command:** `npm run start:server`
-- **Environment:** `NODE_ENV=production`, `YOUTUBE_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` (optional), `GROQ_API_KEY` (optional), `GROQ_MODEL` (optional), `YOUTUBE_PROXY_URL` (recommended) and `YT_DLP_COOKIES_FILE` (optional, pointing to a Render Secret File). Render supplies `PORT`.
+- **Environment:** `NODE_ENV=production`, `YOUTUBE_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` (optional), `GROQ_API_KEY` (optional), `GROQ_MODEL` (optional), `YOUTUBE_PROXY_URL` (recommended) and `YT_DLP_COOKIES_FILE` (optional, pointing to a Render Secret File), `PRONUNCIATIONS_DIR` (optional). Render supplies `PORT`.
 
 YouTube blocks transcript requests from datacenter IPs such as Render's. The YouTube Data API (search) is not affected; transcript downloads (`youtube-transcript` and `yt-dlp`) are. Set `YOUTUBE_PROXY_URL` to a residential proxy: only transcript requests use it. Transcripts are stored in Qdrant by video ID, so each video is downloaded once.
 

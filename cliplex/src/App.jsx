@@ -16,6 +16,7 @@ import useVault from './hooks/useVault.js';
 import useProfileSettings from './hooks/useProfileSettings.js';
 import useWordClips from './hooks/useWordClips.js';
 import { blockClip, evaluateSentence, fetchWordClips, importVideo } from './services/apiClient.js';
+import { playLocalPronunciation, preloadPronunciations, stopPronunciation } from './services/pronunciationAudio.js';
 
 const EMPTY_VAULT = [];
 const PRACTICE_EXAMPLES = {
@@ -169,7 +170,29 @@ export default function App() {
     return () => controller.abort();
   }, [currentWord?.word, hasChosenProfile, loadWordClips, targetLang, vaultLanguage, vaultWords.length]);
 
+  // Lista de palabras con audio local, para saber al instante si hay que usar la voz del navegador.
+  useEffect(() => {
+    if (!hasChosenProfile) return;
+    preloadPronunciations(targetLang);
+    if (vaultLanguage !== targetLang) preloadPronunciations(vaultLanguage);
+  }, [hasChosenProfile, targetLang, vaultLanguage]);
+
+  // Pronunciación de una palabra: primero el audio local (server/audio/pronunciations/<idioma>/),
+  // y si no existe, la voz del navegador como hasta ahora.
+  // `fallbackText` es lo que dice la voz del navegador si no hay audio (por defecto, la palabra).
+  function playWordAudio(word, langCode = targetLang, speed = 0.9, fallbackText = word) {
+    if (!word) return;
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    playLocalPronunciation(word, langCode, {
+      onStart: () => setIsPlaying(true),
+      onEnd: () => setIsPlaying(false)
+    }).then((result) => {
+      if (result === 'missing') playClipAudio(fallbackText, langCode, speed);
+    });
+  }
+
   function playClipAudio(textToSpeak, langCode = targetLang, speed = playbackSpeed, muteWord = false) {
+    stopPronunciation();
     if (!('speechSynthesis' in window)) {
       setFrictionError('Speech playback is not supported by this browser.');
       return;
@@ -477,7 +500,7 @@ export default function App() {
                   translations={translations}
                   onSetPlaybackSpeed={setPlaybackSpeed}
                   onPlaySentence={(sentence) => playClipAudio(sentence)}
-                  onPlayWord={() => playClipAudio(currentWord?.word, targetLang, 0.9)}
+                  onPlayWord={() => playWordAudio(currentWord?.word, targetLang)}
                   onToggleVault={() => currentWord && toggleVault(currentWord, targetLang)}
                   onToggleTranslation={() => setHideTranslation((hidden) => !hidden)}
                   onSelectWord={(selection) => setSelectedWordModal({ ...selection, targetLang })}
@@ -500,7 +523,7 @@ export default function App() {
                     setEvaluationError('');
                   }}
                   onPlaySentence={() => playClipAudio(exampleSentence, targetLang)}
-                  onPlayWord={() => playClipAudio(practiceWord, targetLang, 0.9)}
+                  onPlayWord={() => playWordAudio(practiceWord, targetLang)}
                   translations={translations}
                   clozeInput={clozeInput}
                   clozeFeedback={clozeFeedback}
@@ -523,7 +546,7 @@ export default function App() {
                   uiLang={uiLang}
                   translations={translations}
                   onSaveCard={(wordEntry, card) => updateWordCard(wordEntry.word, vaultLanguage, card)}
-                  onSpeak={(text) => playClipAudio(text, vaultLanguage, 0.9)}
+                  onSpeak={(word, text) => playWordAudio(word, vaultLanguage, 0.9, text)}
                   onGoToVault={() => setActiveTab('vault')}
                 />
               )}
@@ -569,7 +592,7 @@ export default function App() {
               translations={translations}
               fallbackMeaning={fallbackMeaning}
               onClose={() => setSelectedWordModal(null)}
-              onPlay={() => playClipAudio(selectedWordModal?.word)}
+              onPlay={() => playWordAudio(selectedWordModal?.word, selectedWordModal?.targetLang || targetLang)}
               onSave={() => {
                 toggleVault({
                   word: selectedWordModal?.word,
