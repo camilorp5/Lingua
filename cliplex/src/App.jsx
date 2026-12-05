@@ -79,7 +79,6 @@ export default function App() {
   const [aiEvaluation, setAiEvaluation] = useState(null);
   const [evaluationError, setEvaluationError] = useState('');
   const [isEvaluatingSentence, setIsEvaluatingSentence] = useState(false);
-  const [srsRevealed, setSrsRevealed] = useState(false);
   const [importUrl, setImportUrl] = useState('');
   const [importedLesson, setImportedLesson] = useState(null);
   const [importError, setImportError] = useState('');
@@ -96,7 +95,7 @@ export default function App() {
   const availableLanguages = LANGUAGES.filter(
     (language) => profileSettings.learningLanguages.includes(language.code)
   );
-  const { wordList, isLoading, error: clipsError, loadWordClips } = useWordClips(
+  const { wordList, setWordList, isLoading, error: clipsError, loadWordClips } = useWordClips(
     targetLang,
     uiLang,
     activeProfileId
@@ -107,7 +106,7 @@ export default function App() {
     addWord,
     removeWord,
     isWordInVault,
-    rateRecall,
+    updateWordCard,
     storageError
   } = useVault(activeProfileId, profiles[0]?.id);
   const { isVideoBlocked, blockVideo } = useBlockedVideos(activeProfileId);
@@ -378,12 +377,19 @@ export default function App() {
     }
   }
 
-  function rateCurrentRecall(rating) {
-    if (currentWord && isWordInVault(currentWord.word, targetLang)) {
-      rateRecall(currentWord.word, rating, targetLang);
-    }
-    setSrsRevealed(false);
-    advanceWord();
+  // Al salir de inmersión se baraja de nuevo el feed: al volver empieza en otro orden.
+  function reshuffleFeed() {
+    activeFeedIndexRef.current = 0;
+    setActiveClipIndex(0);
+    setMixedClips((current) => (current.length > 1 ? shuffleClips(current) : current));
+    setWordList((current) => current.map((item) => (
+      item.clips?.length > 1 ? { ...item, clips: shuffleClips(item.clips) } : item
+    )));
+  }
+
+  function handleSelectTab(tab) {
+    if (activeTab === 'immersion' && tab !== 'immersion') reshuffleFeed();
+    setActiveTab(tab);
   }
 
   function handleProfileSettingsUpdate(patch) {
@@ -511,14 +517,14 @@ export default function App() {
               )}
               {activeTab === 'srs' && (
                 <SrsView
-                  word={currentWord}
-                  clip={currentClip}
-                  translations={translations}
+                  key={`${activeProfileId}:${vaultLanguage}`}
+                  words={vaultWords}
+                  languageName={LANGUAGES.find((language) => language.code === vaultLanguage)?.name}
                   uiLang={uiLang}
-                  revealed={srsRevealed}
-                  onReveal={() => setSrsRevealed(true)}
-                  onRate={rateCurrentRecall}
-                  onPlay={() => playClipAudio(currentClip?.targetSentence)}
+                  translations={translations}
+                  onSaveCard={(wordEntry, card) => updateWordCard(wordEntry.word, vaultLanguage, card)}
+                  onSpeak={(text) => playClipAudio(text, vaultLanguage, 0.9)}
+                  onGoToVault={() => setActiveTab('vault')}
                 />
               )}
               {activeTab === 'vault' && (
@@ -573,7 +579,7 @@ export default function App() {
                 setSelectedWordModal(null);
               }}
             />
-            <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} translations={translations} />
+            <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} translations={translations} />
           </>
         )}
       </div>

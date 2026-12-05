@@ -1,49 +1,171 @@
-export default function SrsView({ word, clip, translations, uiLang, revealed, onReveal, onRate, onPlay }) {
-  if (!word) return null;
+import { useState } from 'react';
+import FlashcardEditor from './FlashcardEditor.jsx';
+import { getCardContent, getWordKey } from '../../utils/flashcards.js';
+
+function pickRandomKey(words, excludeKey) {
+  const candidates = words.length > 1
+    ? words.filter((word) => getWordKey(word) !== excludeKey)
+    : words;
+  if (!candidates.length) return null;
+  return getWordKey(candidates[Math.floor(Math.random() * candidates.length)]);
+}
+
+function Flashcard({ content, flipped, onFlip, onSpeak }) {
+  const faceClass = 'absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-3xl border p-6 text-center [backface-visibility:hidden]';
+
   return (
-    <div className="w-full h-full p-4 overflow-y-auto flex flex-col gap-5 bg-slate-950">
-      <header className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-center">
-        <span className="text-[10px] font-bold tracking-widest text-indigo-400 uppercase bg-indigo-950 px-2.5 py-0.5 rounded-full border border-indigo-500/30">
-          {translations.step3Tag}
-        </span>
-        <h2 className="text-lg font-black mt-2 text-white">{translations.srsTitle}</h2>
-        <p className="text-xs text-slate-400 mt-1">{translations.srsSubtitle}</p>
-      </header>
-      <section className="bg-slate-900 border border-slate-800 rounded-2xl p-6 flex flex-col items-center text-center gap-4">
-        <span className="text-xs font-bold text-amber-400 uppercase tracking-wider">Palabra a repasar: {word.word}</span>
-        <button type="button" onClick={onPlay} aria-label="Play review audio" className="w-16 h-16 rounded-full bg-indigo-600 text-white text-2xl">🔊</button>
-        <p className="text-xs text-slate-400 italic">Reproduce el audio y trata de entender sin leer.</p>
-        {revealed ? (
-          <div className="w-full bg-slate-950 p-4 rounded-xl border border-slate-800 flex flex-col gap-2 mt-2">
-            <p className="text-sm font-semibold text-white">{clip?.targetSentence}</p>
-            <p className="text-xs text-slate-400 italic">{clip?.translations?.[uiLang] || clip?.translations?.es}</p>
+    <div className="relative h-72 w-full [perspective:1200px]">
+      <button
+        type="button"
+        onClick={onFlip}
+        aria-label={flipped ? 'Ver la palabra' : 'Dar la vuelta a la tarjeta'}
+        aria-pressed={flipped}
+        className={`relative h-full w-full rounded-3xl transition-transform duration-500 [transform-style:preserve-3d] focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+          flipped ? '[transform:rotateY(180deg)]' : ''
+        }`}
+      >
+        <div className={`${faceClass} border-amber-500/30 bg-gradient-to-br from-slate-900 to-slate-950`}>
+          <span className="text-[10px] font-bold uppercase tracking-widest text-amber-400">Palabra</span>
+          <p className="break-words text-3xl font-black text-white">{content.front}</p>
+          <span className="text-[11px] text-slate-500">Toca para ver el significado</span>
+        </div>
+        <div className={`${faceClass} border-indigo-500/30 bg-gradient-to-br from-indigo-950 to-slate-950 [transform:rotateY(180deg)]`}>
+          <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300">Significado</span>
+          <p className={`break-words text-lg font-bold ${content.meaning ? 'text-white' : 'italic text-slate-500'}`}>
+            {content.meaning || 'Sin significado todavía'}
+          </p>
+          <div className="w-full border-t border-indigo-500/20 pt-3">
+            <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300">Ejemplo</span>
+            <p className={`mt-1 break-words text-sm italic ${content.example ? 'text-slate-200' : 'text-slate-500'}`}>
+              {content.example ? `“${content.example}”` : 'Sin frase de ejemplo'}
+            </p>
           </div>
-        ) : (
-          <button type="button" onClick={onReveal} className="w-full py-2.5 bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold rounded-xl">
-            {translations.revealSubtitles}
+        </div>
+      </button>
+      {!flipped && (
+        <button
+          type="button"
+          onClick={onSpeak}
+          aria-label={`Escuchar ${content.front}`}
+          className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-base hover:bg-white/20"
+        >
+          🔊
+        </button>
+      )}
+    </div>
+  );
+}
+
+export default function SrsView({ words, languageName, uiLang, translations, onSaveCard, onSpeak, onGoToVault }) {
+  const [mode, setMode] = useState('practice');
+  const [practiceKey, setPracticeKey] = useState(() => pickRandomKey(words, null));
+  const [flipped, setFlipped] = useState(false);
+  const [editingKey, setEditingKey] = useState(null);
+
+  // Si la palabra en práctica ya no está en la bóveda, se usa la primera disponible.
+  const practiceWord = words.find((word) => getWordKey(word) === practiceKey) || words[0];
+  const practiceContent = practiceWord ? getCardContent(practiceWord, uiLang) : null;
+  const incompleteCount = words.filter((word) => {
+    const content = getCardContent(word, uiLang);
+    return !content.meaning || !content.example;
+  }).length;
+
+  function nextCard() {
+    setFlipped(false);
+    setPracticeKey(pickRandomKey(words, practiceWord ? getWordKey(practiceWord) : null));
+  }
+
+  function editPracticeCard() {
+    setEditingKey(getWordKey(practiceWord));
+    setMode('edit');
+  }
+
+  return (
+    <div className="w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
+      <header className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-center">
+        <h2 className="text-lg font-black text-white">{translations.srsTitle}</h2>
+        <p className="text-xs text-slate-400 mt-1">
+          {translations.srsSubtitle}
+          {languageName ? ` · ${languageName}` : ''}
+        </p>
+      </header>
+
+      {words.length === 0 ? (
+        <section className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-slate-700 p-6 text-center">
+          <span className="text-3xl">🗂️</span>
+          <p className="text-sm text-slate-300">Aún no hay palabras en tu bóveda para este idioma.</p>
+          <button
+            type="button"
+            onClick={onGoToVault}
+            className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-black"
+          >
+            Ir a la bóveda
           </button>
-        )}
-      </section>
-      {revealed && (
-        <section className="flex flex-col gap-2">
-          <span className="text-xs font-bold text-slate-400 text-center">{translations.rateRecall}</span>
-          <div className="grid grid-cols-3 gap-2">
+        </section>
+      ) : (
+        <>
+          <div role="tablist" aria-label="Modo de repaso" className="grid grid-cols-2 rounded-xl border border-slate-800 bg-slate-900 p-1">
             {[
-              ['easy', translations.easy, 'bg-emerald-950/80 border-emerald-500/40 text-emerald-300'],
-              ['medium', translations.medium, 'bg-amber-950/80 border-amber-500/40 text-amber-300'],
-              ['hard', translations.hard, 'bg-rose-950/80 border-rose-500/40 text-rose-300']
-            ].map(([rating, label, colors]) => (
+              ['practice', '🎴 Práctica'],
+              ['edit', `✏️ Editar tarjetas${incompleteCount ? ` (${incompleteCount})` : ''}`]
+            ].map(([id, label]) => (
               <button
+                key={id}
                 type="button"
-                key={rating}
-                onClick={() => onRate(rating)}
-                className={`py-2.5 border text-xs font-bold rounded-xl ${colors}`}
+                role="tab"
+                aria-selected={mode === id}
+                onClick={() => setMode(id)}
+                className={`rounded-lg py-2 text-xs font-bold transition-colors ${
+                  mode === id ? 'bg-amber-400 text-black' : 'text-slate-400 hover:text-white'
+                }`}
               >
                 {label}
               </button>
             ))}
           </div>
-        </section>
+
+          {mode === 'practice' && practiceContent && (
+            <section className="flex flex-col gap-3" aria-label="Práctica">
+              <Flashcard
+                key={getWordKey(practiceWord)}
+                content={practiceContent}
+                flipped={flipped}
+                onFlip={() => setFlipped((current) => !current)}
+                onSpeak={() => onSpeak(practiceContent.front)}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={editPracticeCard}
+                  className="rounded-xl border border-slate-700 py-2.5 text-xs font-bold text-slate-200 hover:bg-slate-800"
+                >
+                  ✏️ Editar esta tarjeta
+                </button>
+                <button
+                  type="button"
+                  onClick={nextCard}
+                  disabled={words.length < 2}
+                  className="rounded-xl bg-indigo-600 py-2.5 text-xs font-black text-white hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  🔀 Otra palabra
+                </button>
+              </div>
+              <p className="text-center text-[11px] text-slate-500">
+                {words.length} {words.length === 1 ? 'tarjeta' : 'tarjetas'} en tu bóveda
+              </p>
+            </section>
+          )}
+
+          {mode === 'edit' && (
+            <FlashcardEditor
+              words={words}
+              uiLang={uiLang}
+              editingKey={editingKey}
+              onEditingKeyChange={setEditingKey}
+              onSaveCard={onSaveCard}
+            />
+          )}
+        </>
       )}
     </div>
   );

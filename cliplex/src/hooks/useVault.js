@@ -162,8 +162,29 @@ export default function useVault(profileId, migrationProfileId = profileId) {
     }));
   }, [setVaults]);
 
+  // Guarda el contenido editado de la flashcard de una palabra (no cambia la palabra en sí).
+  const updateWordCard = useCallback((word, language, card) => {
+    setVaults((current) => ({
+      ...current,
+      [language]: (current[language] || []).map((item) => (
+        item.word.toLowerCase() === word.toLowerCase()
+          ? {
+              ...item,
+              card: {
+                front: card.front.trim() || item.word,
+                meaning: card.meaning.trim(),
+                example: card.example.trim(),
+                updatedAt: new Date().toISOString()
+              }
+            }
+          : item
+      ))
+    }));
+  }, [setVaults]);
+
   return {
     vaults,
+    updateWordCard,
     toggleVault,
     addWord,
     removeWord,
