@@ -426,7 +426,6 @@ export default function ReelCard({
           keyword={keyword}
           keywordForms={clip?.keywordForms}
           activeIndex={activeLineIndex}
-          isActive={isActive}
           translation={clip?.translation}
           hideTranslation={hideTranslation}
           onSeekLine={seekToLine}
