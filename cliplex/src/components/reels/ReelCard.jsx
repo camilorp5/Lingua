@@ -23,6 +23,34 @@ function getWidthFitSize(width, height) {
   return { width: Math.round(fittedWidth), height: Math.round((fittedWidth * 9) / 16) };
 }
 
+// Calidad: YouTube elige la resolución según el tamaño del iframe (en píxeles reales de la
+// pantalla) y el ancho de banda; setPlaybackQuality/vq ya no hacen nada. En un reel el video
+// mide pocos píxeles, así que YouTube se queda en 240p–360p. Para evitarlo, el iframe se
+// renderiza más grande (con al menos TARGET_VIDEO_DEVICE_PX de alto) y se reduce visualmente
+// con transform: scale. Dentro del iframe solo cuenta su tamaño sin transformar.
+// 720 equilibra nitidez y arranque rápido; YouTube igualmente baja si la conexión no da.
+const TARGET_VIDEO_DEVICE_PX = 720;
+const MAX_RENDER_SCALE = 3;
+
+// Rectángulo 16:9 que ocupa el video en el reel (centrado; lo que sobra se recorta).
+function getVideoRect(fitMode, cardWidth, cardHeight) {
+  if (!cardWidth || !cardHeight) return null;
+  if (fitMode === 'width') return getWidthFitSize(cardWidth, cardHeight);
+  // "Alto": mismo encuadre de siempre, un 16:9 encajado en el reel ampliado por la escala.
+  const scale = getHeightFitScale(cardWidth, cardHeight);
+  const boxWidth = cardWidth * scale;
+  const boxHeight = cardHeight * scale;
+  const width = Math.min(boxWidth, (boxHeight * 16) / 9);
+  return { width: Math.round(width), height: Math.round((width * 9) / 16) };
+}
+
+// Cuánto más grande se renderiza el iframe respecto a lo que se ve.
+function getRenderScale(videoHeight) {
+  const pixelRatio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  const scale = TARGET_VIDEO_DEVICE_PX / (videoHeight * pixelRatio);
+  return Math.min(MAX_RENDER_SCALE, Math.max(1, Math.round(scale * 100) / 100));
+}
+
 // En computador (puntero fino con hover) los videos se ven en horizontal por defecto;
 // en celular y tablet, en vertical. El usuario puede cambiarlo con el selector Alto/Ancho.
 function getDefaultFitMode() {
@@ -69,8 +97,8 @@ export default function ReelCard({
   // 'height' = llena el alto y recorta horizontales | 'width' = ajusta al ancho sin recortar
   const [fitMode, setFitMode] = useState(getDefaultFitMode);
   const [cardSize, setCardSize] = useState({ width: 0, height: 0 });
-  const heightFitScale = getHeightFitScale(cardSize.width, cardSize.height);
-  const widthFitSize = getWidthFitSize(cardSize.width, cardSize.height);
+  const videoRect = getVideoRect(fitMode, cardSize.width, cardSize.height);
+  const renderScale = videoRect ? getRenderScale(videoRect.height) : 1;
 
   // Recalcula el encuadre cuando cambia el tamaño del reel (ventana, rotación, marco).
   useEffect(() => {
@@ -296,24 +324,27 @@ export default function ReelCard({
     },
   }), [clipEndSec, clipStartSec]);
 
-  // Encuadre "Alto": el iframe se agranda de verdad (no con transform: scale) para que YouTube
-  // vea su tamaño real en pantalla y elija una calidad acorde, en vez de estirar una baja.
   // Capas (de abajo arriba): miniatura z-0 → video z-10 → degradado z-[15] → controles z-20.
-  // El video siempre va posicionado: un hijo flex sin posicionar se pinta DEBAJO de la
-  // miniatura absoluta, aunque venga después en el DOM (pasaba en el encuadre "Ancho").
-  const frameClass =
-    fitMode === 'height'
-      ? 'absolute z-10 pointer-events-none transition-opacity duration-300'
-      : `relative z-10 ${widthFitSize ? 'shrink-0' : 'w-full aspect-video'} pointer-events-none transition-opacity duration-300`;
+  // El marco tiene el tamaño visible del video y va centrado (siempre posicionado, para no
+  // quedar debajo de la miniatura). Dentro, el iframe mide `renderScale` veces más y se
+  // reduce con transform, para que YouTube sirva más resolución (ver getRenderScale).
   const isVideoVisible = shouldMountPlayer && hasStartedPlaying;
-  const frameStyle = fitMode === 'height'
+  const frameStyle = videoRect
     ? {
-      width: `${heightFitScale * 100}%`,
-      height: `${heightFitScale * 100}%`,
-      left: `${(1 - heightFitScale) * 50}%`,
-      top: `${(1 - heightFitScale) * 50}%`
+      width: videoRect.width,
+      height: videoRect.height,
+      left: (cardSize.width - videoRect.width) / 2,
+      top: (cardSize.height - videoRect.height) / 2
     }
-    : widthFitSize || undefined;
+    : undefined;
+  const playerStyle = videoRect
+    ? {
+      width: videoRect.width * renderScale,
+      height: videoRect.height * renderScale,
+      transform: `scale(${1 / renderScale})`,
+      transformOrigin: '0 0'
+    }
+    : undefined;
   const thumbnail = clip?.videoId ? (
     <img
       src={`https://i.ytimg.com/vi/${clip.videoId}/hqdefault.jpg`}
@@ -338,11 +369,15 @@ export default function ReelCard({
         <>
           {/* Miniatura: se ve al instante y mientras el video carga. */}
           {thumbnail}
-          {shouldMountPlayer && (
+          {/* Se espera a medir el reel: así el iframe nace ya con su tamaño final. */}
+          {shouldMountPlayer && videoRect && (
           <div
-            className={`${frameClass} ${isVideoVisible ? 'opacity-100' : 'opacity-0'}`}
+            className={`absolute z-10 overflow-hidden pointer-events-none transition-opacity duration-300 ${
+              isVideoVisible ? 'opacity-100' : 'opacity-0'
+            }`}
             style={frameStyle}
           >
+            <div style={playerStyle}>
             <YouTube
               key={clip.id || clip.videoId}
               videoId={clip.videoId}
@@ -363,7 +398,13 @@ export default function ReelCard({
                   e.target.playVideo();
                 }
               }}
+              onPlaybackQualityChange={(e) => {
+                if (import.meta.env.DEV) {
+                  console.info(`[Reel] ${clip.videoId}: calidad ${e.data} (iframe ×${renderScale}).`);
+                }
+              }}
             />
+            </div>
           </div>
           )}
         </>
