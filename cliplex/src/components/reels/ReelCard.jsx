@@ -118,6 +118,22 @@ export default function ReelCard({
     return () => clearInterval(interval);
   }, [isActive, lines, shouldMountPlayer]);
 
+  // Respaldo por si se pierde el evento PLAYING (p. ej. si ya reproducía al registrarse el
+  // listener): en cuanto el reproductor avanza, se muestra el video y se oculta la miniatura.
+  useEffect(() => {
+    if (!shouldMountPlayer || !isPlayerReady || hasStartedPlaying) return undefined;
+    const interval = setInterval(() => {
+      const player = getMountedPlayer(playerRef.current, isPlayerReadyRef.current);
+      if (!player) return;
+      try {
+        if (player.getPlayerState() === 1) setHasStartedPlaying(true);
+      } catch {
+        // Ignora errores transitorios del widget de YouTube
+      }
+    }, 250);
+    return () => clearInterval(interval);
+  }, [hasStartedPlaying, isPlayerReady, shouldMountPlayer]);
+
   useEffect(() => {
     if (!shouldMountPlayer || !isPlayerReady || !clip?.videoId) return undefined;
 
@@ -282,10 +298,14 @@ export default function ReelCard({
 
   // Encuadre "Alto": el iframe se agranda de verdad (no con transform: scale) para que YouTube
   // vea su tamaño real en pantalla y elija una calidad acorde, en vez de estirar una baja.
+  // Capas (de abajo arriba): miniatura z-0 → video z-10 → degradado z-[15] → controles z-20.
+  // El video siempre va posicionado: un hijo flex sin posicionar se pinta DEBAJO de la
+  // miniatura absoluta, aunque venga después en el DOM (pasaba en el encuadre "Ancho").
   const frameClass =
     fitMode === 'height'
-      ? 'absolute pointer-events-none transition-all duration-300'
-      : `${widthFitSize ? 'shrink-0' : 'w-full aspect-video'} pointer-events-none transition-all duration-300`;
+      ? 'absolute z-10 pointer-events-none transition-opacity duration-300'
+      : `relative z-10 ${widthFitSize ? 'shrink-0' : 'w-full aspect-video'} pointer-events-none transition-opacity duration-300`;
+  const isVideoVisible = shouldMountPlayer && hasStartedPlaying;
   const frameStyle = fitMode === 'height'
     ? {
       width: `${heightFitScale * 100}%`,
@@ -301,11 +321,10 @@ export default function ReelCard({
       decoding="async"
       fetchPriority={isActive ? 'high' : 'low'}
       loading={isActive ? 'eager' : 'lazy'}
-      className={`absolute inset-0 pointer-events-none ${
-        fitMode === 'height'
-          ? 'w-full h-full object-cover scale-110 opacity-80'
-          : 'w-full h-full object-contain opacity-80'
-      }`}
+      aria-hidden={isVideoVisible}
+      className={`absolute inset-0 z-0 w-full h-full pointer-events-none transition-opacity duration-300 ${
+        fitMode === 'height' ? 'object-cover scale-110' : 'object-contain'
+      } ${isVideoVisible ? 'opacity-0' : 'opacity-80'}`}
     />
   ) : null;
 
@@ -321,7 +340,7 @@ export default function ReelCard({
           {thumbnail}
           {shouldMountPlayer && (
           <div
-            className={`${frameClass} ${hasStartedPlaying ? 'opacity-100' : 'opacity-0'}`}
+            className={`${frameClass} ${isVideoVisible ? 'opacity-100' : 'opacity-0'}`}
             style={frameStyle}
           >
             <YouTube
@@ -360,7 +379,7 @@ export default function ReelCard({
       )}
 
       {/* Gradiente para mejorar contraste de texto */}
-      <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/90 pointer-events-none" />
+      <div className="absolute inset-0 z-[15] bg-gradient-to-b from-black/40 via-transparent via-60% to-black/70 pointer-events-none" />
 
       {/* Controles superiores: creador a la izquierda; a la derecha encuadre, velocidad y acciones.
           Las acciones van en la misma columna para que nunca se monten sobre los controles
