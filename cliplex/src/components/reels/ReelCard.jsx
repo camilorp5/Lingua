@@ -5,6 +5,16 @@ import TranscriptLyrics from './TranscriptLyrics.jsx';
 // Margen para resaltar la línea un poco antes de que se escuche (el reloj del iframe llega con retraso).
 const LINE_LEAD_SEC = 0.2;
 const LINE_SYNC_INTERVAL_MS = 200;
+// Encuadre "Alto": ampliación máxima del video 16:9. En reels altos se queda en este valor
+// (aspecto original); en reels bajos o anchos se usa la escala exacta que cubre el alto.
+const MAX_HEIGHT_FIT_SCALE = 1.85;
+
+// Escala que hace que un video 16:9 (encajado dentro del iframe) cubra todo el contenedor.
+function getHeightFitScale(width, height) {
+  if (!width || !height) return MAX_HEIGHT_FIT_SCALE;
+  const coverScale = Math.max((height * 16) / (width * 9), (width * 9) / (height * 16));
+  return Math.round(Math.min(MAX_HEIGHT_FIT_SCALE, Math.max(1, coverScale)) * 100) / 100;
+}
 
 function findActiveLineIndex(lines, currentTime) {
   let activeIndex = -1;
@@ -34,6 +44,7 @@ export default function ReelCard({
   onRemove,
 }) {
   const playerRef = useRef(null);
+  const cardRef = useRef(null);
   const isPlayerReadyRef = useRef(false);
 
   const [isPlayerReady, setIsPlayerReady] = useState(false);
@@ -41,6 +52,20 @@ export default function ReelCard({
   const [playbackRate, setPlaybackRate] = useState(1);
   // 'height' = llena el alto y recorta horizontales | 'width' = ajusta al ancho sin recortar
   const [fitMode, setFitMode] = useState('height');
+  const [heightFitScale, setHeightFitScale] = useState(MAX_HEIGHT_FIT_SCALE);
+
+  // Recalcula el encuadre cuando cambia el tamaño del reel (ventana, rotación, marco).
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      const nextScale = getHeightFitScale(width, height);
+      setHeightFitScale((current) => (current === nextScale ? current : nextScale));
+    });
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, []);
   const [activeLineIndex, setActiveLineIndex] = useState(-1);
 
   const clipLines = clip?.lines;
@@ -227,17 +252,21 @@ export default function ReelCard({
   // Clases de encuadre para el contenedor del video
   const frameClass =
     fitMode === 'height'
-      ? 'absolute inset-0 pointer-events-none scale-[1.85] origin-center transition-transform duration-300'
+      ? 'absolute inset-0 pointer-events-none origin-center transition-transform duration-300'
       : 'w-full aspect-video pointer-events-none transition-all duration-300';
 
   return (
     <div
+      ref={cardRef}
       className="w-full h-full relative bg-black overflow-hidden flex items-center justify-center"
       onClick={handleScreenClick}
     >
       {clip?.videoId ? (
         shouldMountPlayer ? (
-          <div className={frameClass}>
+          <div
+            className={frameClass}
+            style={fitMode === 'height' ? { transform: `scale(${heightFitScale})` } : undefined}
+          >
             <YouTube
               key={`${clip.id || clip.videoId}-${fitMode}`}
               videoId={clip.videoId}
@@ -284,86 +313,90 @@ export default function ReelCard({
       {/* Gradiente para mejorar contraste de texto */}
       <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/90 pointer-events-none" />
 
-      {/* Controles superiores: Creador, Encuadre (Alto/Ancho) y Velocidad */}
-      <div className="absolute top-0 left-0 right-0 z-20 p-3 flex items-center justify-between gap-2">
-        <span className="text-xs font-bold text-white bg-black/60 px-2.5 py-1 rounded-full backdrop-blur-md truncate max-w-[120px]">
+      {/* Controles superiores: creador a la izquierda; a la derecha encuadre, velocidad y acciones.
+          Las acciones van en la misma columna para que nunca se monten sobre los controles
+          cuando estos ocupan dos filas en pantallas estrechas. */}
+      <div className="absolute top-0 left-0 right-0 z-20 p-[clamp(0.5rem,1.5cqh,0.75rem)] flex items-start justify-between gap-2">
+        <span className="min-w-0 max-w-[40%] shrink truncate text-xs font-bold text-white bg-black/60 px-2.5 py-1 rounded-full backdrop-blur-md">
           {clip?.creator || '@youtube'}
         </span>
 
-        <div className="flex items-center gap-1.5">
-          {/* Selector de encuadre: Alto (recorte vertical) vs Ancho (completo) */}
-          <div className="flex bg-black/70 p-0.5 rounded-lg border border-white/10 backdrop-blur-md">
-            <button
-              type="button"
-              onClick={() => setFitMode('height')}
-              className={`text-[10px] font-bold px-2 py-0.5 rounded transition-colors ${
-                fitMode === 'height' ? 'bg-amber-400 text-black' : 'text-slate-300'
-              }`}
-              title="Ajustar al alto (recorta los lados)"
-            >
-              Alto
-            </button>
-            <button
-              type="button"
-              onClick={() => setFitMode('width')}
-              className={`text-[10px] font-bold px-2 py-0.5 rounded transition-colors ${
-                fitMode === 'width' ? 'bg-amber-400 text-black' : 'text-slate-300'
-              }`}
-              title="Ajustar al ancho (sin recortar)"
-            >
-              Ancho
-            </button>
-          </div>
-
-          {/* Velocidad de reproducción */}
-          <div className="flex bg-black/70 p-0.5 rounded-lg border border-white/10 backdrop-blur-md">
-            {[0.75, 1, 1.25].map((spd) => (
+        <div className="flex min-w-0 flex-col items-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {/* Selector de encuadre: Alto (recorte vertical) vs Ancho (completo) */}
+            <div className="flex bg-black/70 p-0.5 rounded-lg border border-white/10 backdrop-blur-md">
               <button
                 type="button"
-                key={spd}
-                onClick={() => handleSpeedChange(spd)}
-                className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                  playbackRate === spd ? 'bg-amber-400 text-black' : 'text-slate-300'
+                onClick={() => setFitMode('height')}
+                className={`text-[10px] font-bold px-2 py-0.5 rounded transition-colors ${
+                  fitMode === 'height' ? 'bg-amber-400 text-black' : 'text-slate-300'
                 }`}
+                title="Ajustar al alto (recorta los lados)"
               >
-                {spd}x
+                Alto
               </button>
-            ))}
-          </div>
-        </div>
-      </div>
+              <button
+                type="button"
+                onClick={() => setFitMode('width')}
+                className={`text-[10px] font-bold px-2 py-0.5 rounded transition-colors ${
+                  fitMode === 'width' ? 'bg-amber-400 text-black' : 'text-slate-300'
+                }`}
+                title="Ajustar al ancho (sin recortar)"
+              >
+                Ancho
+              </button>
+            </div>
 
-      {/* Acciones del video: abrir en YouTube y eliminar */}
-      {clip?.videoId && (
-        <div className="absolute right-3 top-14 z-20 flex flex-col gap-2">
-          <a
-            href={youtubeUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={pausePlayer}
-            aria-label="Abrir en YouTube"
-            title="Abrir en YouTube"
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-black/70 text-white backdrop-blur-md transition-colors hover:bg-red-600"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 fill-current">
-              <path d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12a26 26 0 0 0 .4 4.8 2.5 2.5 0 0 0 1.8 1.8C5.8 19 12 19 12 19s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8A26 26 0 0 0 22 12a26 26 0 0 0-.4-4.8ZM10 15V9l5.2 3L10 15Z" />
-            </svg>
-          </a>
-          {onRemove && (
-            <button
-              type="button"
-              onClick={handleRemove}
-              aria-label="Eliminar video"
-              title="Eliminar video (no volver a mostrarlo)"
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-black/70 text-white backdrop-blur-md transition-colors hover:bg-rose-600"
-            >
-              <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 fill-none stroke-current" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
-              </svg>
-            </button>
+            {/* Velocidad de reproducción */}
+            <div className="flex bg-black/70 p-0.5 rounded-lg border border-white/10 backdrop-blur-md">
+              {[0.75, 1, 1.25].map((spd) => (
+                <button
+                  type="button"
+                  key={spd}
+                  onClick={() => handleSpeedChange(spd)}
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                    playbackRate === spd ? 'bg-amber-400 text-black' : 'text-slate-300'
+                  }`}
+                >
+                  {spd}x
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Acciones del video: abrir en YouTube y eliminar */}
+          {clip?.videoId && (
+            <div className="flex flex-col gap-2">
+              <a
+                href={youtubeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={pausePlayer}
+                aria-label="Abrir en YouTube"
+                title="Abrir en YouTube"
+                className="flex h-[clamp(2rem,5.5cqh,2.5rem)] w-[clamp(2rem,5.5cqh,2.5rem)] items-center justify-center rounded-full border border-white/10 bg-black/70 text-white backdrop-blur-md transition-colors hover:bg-red-600"
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 fill-current">
+                  <path d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12a26 26 0 0 0 .4 4.8 2.5 2.5 0 0 0 1.8 1.8C5.8 19 12 19 12 19s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8A26 26 0 0 0 22 12a26 26 0 0 0-.4-4.8ZM10 15V9l5.2 3L10 15Z" />
+                </svg>
+              </a>
+              {onRemove && (
+                <button
+                  type="button"
+                  onClick={handleRemove}
+                  aria-label="Eliminar video"
+                  title="Eliminar video (no volver a mostrarlo)"
+                  className="flex h-[clamp(2rem,5.5cqh,2.5rem)] w-[clamp(2rem,5.5cqh,2.5rem)] items-center justify-center rounded-full border border-white/10 bg-black/70 text-white backdrop-blur-md transition-colors hover:bg-rose-600"
+                >
+                  <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 fill-none stroke-current" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
+                  </svg>
+                </button>
+              )}
+            </div>
           )}
         </div>
-      )}
+      </div>
 
       {/* Letra sincronizada con el video */}
       {lines.length > 0 && (

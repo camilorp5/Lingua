@@ -11,10 +11,10 @@ function pickRandomKey(words, excludeKey) {
 }
 
 function Flashcard({ content, flipped, onFlip, onSpeak }) {
-  const faceClass = 'absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-3xl border p-6 text-center [backface-visibility:hidden]';
+  const faceClass = 'srs-face absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-3xl border p-6 text-center [backface-visibility:hidden]';
 
   return (
-    <div className="relative h-72 w-full [perspective:1200px]">
+    <div className="relative h-[clamp(8.5rem,38cqh,20rem)] w-full shrink-0 [perspective:1200px]">
       <button
         type="button"
         onClick={onFlip}
@@ -26,7 +26,7 @@ function Flashcard({ content, flipped, onFlip, onSpeak }) {
       >
         <div className={`${faceClass} border-amber-500/30 bg-gradient-to-br from-slate-900 to-slate-950`}>
           <span className="text-[10px] font-bold uppercase tracking-widest text-amber-400">Palabra</span>
-          <p className="break-words text-3xl font-black text-white">{content.front}</p>
+          <p className="break-words text-[clamp(1.5rem,5cqh,1.875rem)] font-black text-white">{content.front}</p>
           <span className="text-[11px] text-slate-500">Toca para ver el significado</span>
         </div>
         <div className={`${faceClass} border-indigo-500/30 bg-gradient-to-br from-indigo-950 to-slate-950 [transform:rotateY(180deg)]`}>
@@ -81,8 +81,8 @@ export default function SrsView({ words, languageName, uiLang, translations, onS
   }
 
   return (
-    <div className="w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
-      <header className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-center">
+    <div className="srs-view w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
+      <header className="srs-header bg-slate-900 border border-slate-800 rounded-2xl p-4 text-center">
         <h2 className="text-lg font-black text-white">{translations.srsTitle}</h2>
         <p className="text-xs text-slate-400 mt-1">
           {translations.srsSubtitle}
@@ -150,7 +150,7 @@ export default function SrsView({ words, languageName, uiLang, translations, onS
                   🔀 Otra palabra
                 </button>
               </div>
-              <p className="text-center text-[11px] text-slate-500">
+              <p className="srs-count text-center text-[11px] text-slate-500">
                 {words.length} {words.length === 1 ? 'tarjeta' : 'tarjetas'} en tu bóveda
               </p>
             </section>

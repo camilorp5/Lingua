@@ -79,7 +79,7 @@ export default function TranscriptLyrics({
         ref={containerRef}
         onWheel={pauseAutoScroll}
         onTouchMove={pauseAutoScroll}
-        className="relative max-h-44 overflow-y-auto overscroll-contain [scrollbar-width:none] px-3 py-3 [mask-image:linear-gradient(to_bottom,transparent,black_18%,black_82%,transparent)]"
+        className="relative max-h-[min(11rem,24cqh)] overflow-y-auto overscroll-contain [scrollbar-width:none] px-3 py-3 [mask-image:linear-gradient(to_bottom,transparent,black_18%,black_82%,transparent)]"
       >
         {lines.map((line, index) => {
           const isCurrent = index === activeIndex;

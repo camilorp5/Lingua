@@ -9,18 +9,18 @@ export default function Header({
   title
 }) {
   return (
-    <header className="px-4 py-3 bg-slate-900/80 backdrop-blur-md border-b border-slate-800/80 flex items-center justify-between z-30 shrink-0">
-      <div className="flex items-center gap-2">
-        <span className="text-xl font-black bg-gradient-to-r from-amber-400 via-pink-500 to-indigo-400 bg-clip-text text-transparent">
+    <header className="px-[clamp(0.75rem,4cqw,1rem)] py-[clamp(0.375rem,1.4cqh,0.75rem)] bg-slate-900/80 backdrop-blur-md border-b border-slate-800/80 flex items-center justify-between gap-2 z-30 shrink-0">
+      <div className="flex shrink-0 items-center gap-2">
+        <span className="text-[clamp(1.05rem,3cqh,1.25rem)] font-black bg-gradient-to-r from-amber-400 via-pink-500 to-indigo-400 bg-clip-text text-transparent">
           {title}
         </span>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
         <select
           aria-label="Language to learn"
           value={targetLang}
           onChange={(event) => onTargetLanguageChange(event.target.value)}
-          className="bg-slate-800 text-xs font-bold px-2 py-1 rounded-lg border border-slate-700 text-amber-300 focus:outline-none cursor-pointer"
+          className="min-w-0 max-w-[48cqw] truncate bg-slate-800 text-xs font-bold px-2 py-1 rounded-lg border border-slate-700 text-amber-300 focus:outline-none cursor-pointer"
         >
           {availableLanguages.map((language) => (
             <option key={language.code} value={language.code}>{language.flag} {language.name}</option>

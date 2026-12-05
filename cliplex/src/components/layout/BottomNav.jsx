@@ -9,19 +9,19 @@ const TABS = [
 
 export default function BottomNav({ activeTab, onSelectTab, translations }) {
   return (
-    <nav aria-label="Main navigation" className="px-1 py-2 bg-slate-950 border-t border-slate-900 grid grid-cols-6 items-center z-30 shrink-0">
+    <nav aria-label="Main navigation" className="px-1 py-[clamp(0.25rem,1cqh,0.5rem)] bg-slate-950 border-t border-slate-900 grid grid-cols-6 items-center z-30 shrink-0">
       {TABS.map((tab) => (
         <button
           key={tab.id}
           type="button"
           onClick={() => onSelectTab(tab.id)}
           aria-current={activeTab === tab.id ? 'page' : undefined}
-          className={`flex flex-col items-center gap-0.5 text-[9px] sm:text-[10px] font-bold ${
+          className={`flex min-w-0 flex-col items-center gap-0.5 text-[clamp(0.5625rem,2.4cqw,0.625rem)] font-bold ${
             activeTab === tab.id ? 'text-amber-400' : 'text-slate-500'
           }`}
         >
-          <span className="text-base">{tab.icon}</span>
-          {translations[tab.label]}
+          <span className="text-[clamp(0.875rem,2.6cqh,1rem)] leading-none">{tab.icon}</span>
+          <span className="max-w-full truncate">{translations[tab.label]}</span>
         </button>
       ))}
     </nav>

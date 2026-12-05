@@ -430,8 +430,8 @@ export default function App() {
     : '';
 
   return (
-    <div className="w-full min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center antialiased">
-      <div className="w-full h-screen sm:h-[880px] sm:max-w-[420px] sm:rounded-[3rem] sm:border-[8px] sm:border-slate-800 sm:shadow-[0_0_50px_rgba(0,0,0,0.8)] bg-black flex flex-col overflow-hidden relative">
+    <div className="app-stage text-slate-100 antialiased">
+      <div className="app-frame">
         {!hasChosenProfile ? (
           <ProfileGate
             profiles={profiles}
@@ -454,7 +454,7 @@ export default function App() {
               }}
               onUiLanguageChange={setUiLang}
             />
-            <main className="flex-1 relative overflow-hidden flex flex-col bg-slate-950">
+            <main className="flex-1 min-h-0 relative overflow-hidden flex flex-col bg-slate-950">
               {(clipRemovalError || clipsError || storageError || profileStorageError || vaultSearchError) && (
                 <p role="alert" className="absolute top-2 left-2 right-2 z-40 rounded-xl bg-rose-950/90 p-2 text-[10px] text-rose-200">
                   {clipRemovalError || vaultSearchError || clipsError || storageError || profileStorageError}
