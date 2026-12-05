@@ -1,5 +1,12 @@
 import { useState } from 'react';
 
+// Color de la última evaluación semanal.
+const STATUS_BADGES = {
+  green: { label: '🟢 Dominada', title: 'Descansa: sin videos ni flashcards hasta volver a la prueba', className: 'bg-emerald-500/15 text-emerald-300' },
+  yellow: { label: '🟡 Casi', title: 'Aparece menos en el feed', className: 'bg-amber-500/15 text-amber-300' },
+  red: { label: '🔴 Repasar', title: 'Aparece más en el feed', className: 'bg-rose-500/15 text-rose-300' }
+};
+
 export default function VaultView({
   words,
   language,
@@ -9,7 +16,8 @@ export default function VaultView({
   onAdd,
   onSearchAndMix,
   isSearching,
-  onRemove
+  onRemove,
+  wordStatuses = {}
 }) {
   const [newWord, setNewWord] = useState('');
   const [selectedWords, setSelectedWords] = useState([]);
@@ -108,6 +116,14 @@ export default function VaultView({
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="text-base font-bold text-amber-300">{word.word}</h3>
+                    {STATUS_BADGES[wordStatuses[word.word.toLocaleLowerCase()]] && (
+                      <span
+                        title={STATUS_BADGES[wordStatuses[word.word.toLocaleLowerCase()]].title}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGES[wordStatuses[word.word.toLocaleLowerCase()]].className}`}
+                      >
+                        {STATUS_BADGES[wordStatuses[word.word.toLocaleLowerCase()]].label}
+                      </span>
+                    )}
                     <span className="text-xs font-mono text-slate-400">{word.phonetic}</span>
                   </div>
                   <p className="text-xs text-slate-300 mt-1">

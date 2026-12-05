@@ -3,7 +3,8 @@ const TABS = [
   { id: 'friction', icon: '⚡', label: 'friction' },
   { id: 'srs', icon: '🔄', label: 'srs' },
   { id: 'vault', icon: '📦', label: 'vault' },
-  { id: 'import', icon: '🔗', label: 'import' },
+  // La importación de videos sigue disponible desde Perfil.
+  { id: 'evaluate', icon: '📝', label: 'evaluate' },
   { id: 'profile', icon: '👤', label: 'profile' }
 ];
 

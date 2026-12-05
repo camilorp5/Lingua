@@ -9,6 +9,7 @@ import ProfileView from './components/profile/ProfileView.jsx';
 import ReelsFeed from './components/reels/ReelsFeed.jsx';
 import SrsView from './components/srs/SrsView.jsx';
 import VaultView from './components/vault/VaultView.jsx';
+import EvaluationView from './components/evaluation/EvaluationView.jsx';
 import { UI_TRANSLATIONS } from './config/translations.js';
 import { LANGUAGES } from './config/languages.js';
 import useBlockedVideos from './hooks/useBlockedVideos.js';
@@ -17,10 +18,13 @@ import useCardGeneration from './hooks/useCardGeneration.js';
 import { needsGeneratedContent } from './utils/flashcards.js';
 import useProfileSettings from './hooks/useProfileSettings.js';
 import useWordClips from './hooks/useWordClips.js';
+import useWeeklyEvaluation from './hooks/useWeeklyEvaluation.js';
+import { limitClipsForStatus, mergeIntoFeedTail, sortByFeedPriority } from './utils/weeklyEvaluation.js';
 import { blockClip, evaluateSentence, fetchWordClips, importVideo } from './services/apiClient.js';
 import { playLocalPronunciation, preloadPronunciations, stopPronunciation } from './services/pronunciationAudio.js';
 
 const EMPTY_VAULT = [];
+const EMPTY_STATUSES = {};
 // Feed de la bóveda: al empezar se cargan estas palabras (una tras otra, la primera se ve en
 // cuanto llega); el resto se pide de una en una conforme el usuario se acerca al final.
 const FEED_INITIAL_WORDS = 2;
@@ -123,9 +127,22 @@ export default function App() {
   } = useVault(activeProfileId, profiles[0]?.id);
   const { requestCard, getCardStatus } = useCardGeneration(setGeneratedCard, activeProfileId);
   const { isVideoBlocked, blockVideo } = useBlockedVideos(activeProfileId, { enabled: hasChosenProfile });
+  // Evaluación semanal: colores por palabra (verde descansa, amarillo sale menos, rojo más).
+  // Al cerrar una prueba, el feed se rearma con los colores nuevos (verdes fuera, rojas antes).
+  const resetMixedFeedRef = useRef(null);
+  const handleEvaluationFinished = useCallback(() => resetMixedFeedRef.current?.(), []);
+  const evaluation = useWeeklyEvaluation(activeProfileId, { onFinished: handleEvaluationFinished });
+  const statusesByLanguageRef = useRef(evaluation.statusesByLanguage);
+  useEffect(() => {
+    statusesByLanguageRef.current = evaluation.statusesByLanguage;
+  }, [evaluation.statusesByLanguage]);
   // La bóveda que se muestra es siempre la del idioma destino elegido en el menú general.
   const vaultLanguage = targetLang;
   const vaultWords = vaults[vaultLanguage] || EMPTY_VAULT;
+  const wordStatuses = evaluation.statusesByLanguage[vaultLanguage] || EMPTY_STATUSES;
+  const restingWordKeys = useMemo(() => new Set(
+    Object.keys(wordStatuses).filter((key) => wordStatuses[key] === 'green')
+  ), [wordStatuses]);
   const translations = UI_TRANSLATIONS[uiLang] || UI_TRANSLATIONS.es;
 
   const resetDeck = () => {
@@ -316,6 +333,10 @@ export default function App() {
     setVaultSearchError('');
   }, []);
 
+  useEffect(() => {
+    resetMixedFeedRef.current = resetMixedFeed;
+  }, [resetMixedFeed]);
+
   // Pide los clips de una palabra (caché de sesión si ya se consultó) y los mezcla en la parte
   // del feed que el usuario aún no ha visto. Devuelve cuántos clips válidos tiene la palabra.
   const loadWordIntoFeed = useCallback(async (language, word, generation) => {
@@ -323,9 +344,11 @@ export default function App() {
     if (feedQueueRef.current.generation !== generation) return 0;
     const vocabulary = vaults[language] || [];
     const wordEntry = vocabulary.find((item) => item.word.toLowerCase() === word.toLowerCase());
-    const wordClips = clips
+    const status = statusesByLanguageRef.current[language]?.[word.toLocaleLowerCase()];
+    // Amarillas: menos clips. Rojas: todos, y colocados antes (ver mergeIntoFeedTail).
+    const wordClips = limitClipsForStatus(clips
       .filter((clip) => !isVideoBlocked(clip.videoId, word, language))
-      .map((clip) => ({ ...clip, keyword: word, feedLang: language, vocabularyWord: wordEntry }));
+      .map((clip) => ({ ...clip, keyword: word, feedLang: language, vocabularyWord: wordEntry })), status);
 
     setMixedClips((current) => {
       const prefixEnd = Math.min(activeFeedIndexRef.current + 1, current.length);
@@ -334,7 +357,7 @@ export default function App() {
       const newClips = wordClips.filter((clip) => !seen.has(getClipKey(clip)));
       if (!newClips.length) return current;
       // Se baraja solo lo que está por delante, para mezclar palabras sin mover lo ya visto.
-      return [...visibleClips, ...shuffleClips([...current.slice(prefixEnd), ...newClips])];
+      return [...visibleClips, ...mergeIntoFeedTail(current.slice(prefixEnd), newClips, status)];
     });
     return wordClips.length;
   }, [activeProfileId, isVideoBlocked, uiLang, vaults]);
@@ -379,7 +402,11 @@ export default function App() {
     const queue = feedQueueRef.current;
     const pending = queue.words.filter((word) => !words.includes(word));
     // Orden aleatorio de palabras: cada sesión empieza con una mezcla distinta.
-    queue.words = activateFeed ? [...shuffleClips(words), ...pending] : [...pending, ...shuffleClips(words)];
+    // Rojas primero y amarillas al final (las palabras sin evaluar quedan como antes).
+    const statuses = statusesByLanguageRef.current[language];
+    queue.words = activateFeed
+      ? [...sortByFeedPriority(shuffleClips(words), statuses), ...pending]
+      : sortByFeedPriority([...pending, ...shuffleClips(words)], statuses);
 
     setVaultSearchError('');
     if (activateFeed) {
@@ -399,6 +426,8 @@ export default function App() {
     const newWords = vaultWords
       .map((item) => item.word?.trim())
       .filter(Boolean)
+      // Verdes: descansan, sus videos no entran solos en el feed.
+      .filter((word) => wordStatuses[word.toLocaleLowerCase()] !== 'green')
       .filter((word) => {
         const key = `${activeProfileId}:${vaultLanguage}:${word.toLocaleLowerCase()}`;
         if (autoSearchedVaultWords.current.has(key)) return false;
@@ -408,7 +437,7 @@ export default function App() {
     if (newWords.length) {
       searchAndMixVaultClips(vaultLanguage, newWords, { activateFeed: false });
     }
-  }, [activeProfileId, hasChosenProfile, searchAndMixVaultClips, vaultLanguage, vaultWords]);
+  }, [activeProfileId, hasChosenProfile, searchAndMixVaultClips, vaultLanguage, vaultWords, wordStatuses]);
 
   async function handleRemoveClip(clip, word) {
     if (!clip?.videoId || !word) return;
@@ -531,9 +560,9 @@ export default function App() {
               onUiLanguageChange={setUiLang}
             />
             <main className="flex-1 min-h-0 relative overflow-hidden flex flex-col bg-slate-950">
-              {(clipRemovalError || clipsError || storageError || profileStorageError || vaultSearchError) && (
+              {(clipRemovalError || clipsError || storageError || profileStorageError || vaultSearchError || evaluation.storageError) && (
                 <p role="alert" className="absolute top-2 left-2 right-2 z-40 rounded-xl bg-rose-950/90 p-2 text-[10px] text-rose-200">
-                  {clipRemovalError || vaultSearchError || clipsError || storageError || profileStorageError}
+                  {clipRemovalError || vaultSearchError || clipsError || storageError || profileStorageError || evaluation.storageError}
                 </p>
               )}
               {activeTab === 'immersion' && (
@@ -599,6 +628,7 @@ export default function App() {
                   languageName={LANGUAGES.find((language) => language.code === vaultLanguage)?.name}
                   translations={translations}
                   getCardStatus={(word) => getCardStatus(word, vaultLanguage)}
+                  hiddenWordKeys={restingWordKeys}
                   onRetryCard={(word) => requestCard(word, vaultLanguage, { retry: true })}
                   onSaveCard={(wordEntry, card) => updateWordCard(wordEntry.word, vaultLanguage, card)}
                   onSpeak={(word, text) => playWordAudio(word, vaultLanguage, 0.9, text)}
@@ -617,6 +647,18 @@ export default function App() {
                   onSearchAndMix={searchAndMixVaultClips}
                   isSearching={isSearchingVault}
                   onRemove={(word) => removeWord(word.word, vaultLanguage)}
+                  wordStatuses={wordStatuses}
+                />
+              )}
+              {activeTab === 'evaluate' && (
+                <EvaluationView
+                  lang={vaultLanguage}
+                  languageName={LANGUAGES.find((language) => language.code === vaultLanguage)?.name}
+                  speechLang={LANGUAGES.find((language) => language.code === vaultLanguage)?.speechLang || 'en-US'}
+                  words={vaultWords}
+                  evaluation={evaluation}
+                  onPlayWord={(word) => playWordAudio(word, vaultLanguage)}
+                  onGoToVault={() => setActiveTab('vault')}
                 />
               )}
               {activeTab === 'import' && (
@@ -638,6 +680,7 @@ export default function App() {
                   onSelectProfile={handleProfileSelect}
                   onCreateProfile={handleProfileCreate}
                   onUpdate={handleProfileSettingsUpdate}
+                  onOpenImport={() => handleSelectTab('import')}
                 />
               )}
             </main>

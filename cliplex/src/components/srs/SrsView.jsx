@@ -68,14 +68,19 @@ function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry }) {
   );
 }
 
-export default function SrsView({ words, languageName, translations, getCardStatus, onRetryCard, onSaveCard, onSpeak, onGoToVault }) {
+export default function SrsView({ words, languageName, translations, getCardStatus, onRetryCard, onSaveCard, onSpeak, onGoToVault, hiddenWordKeys }) {
+  // Palabras en verde en la evaluación semanal: descansan (no salen en la práctica).
+  const practiceWords = hiddenWordKeys?.size
+    ? words.filter((word) => !hiddenWordKeys.has(getWordKey(word)))
+    : words;
+  const restingCount = words.length - practiceWords.length;
   const [mode, setMode] = useState('practice');
-  const [practiceKey, setPracticeKey] = useState(() => pickRandomKey(words, null));
+  const [practiceKey, setPracticeKey] = useState(() => pickRandomKey(practiceWords, null));
   const [flipped, setFlipped] = useState(false);
   const [editingKey, setEditingKey] = useState(null);
 
   // Si la palabra en práctica ya no está en la bóveda, se usa la primera disponible.
-  const practiceWord = words.find((word) => getWordKey(word) === practiceKey) || words[0];
+  const practiceWord = practiceWords.find((word) => getWordKey(word) === practiceKey) || practiceWords[0];
   const practiceContent = practiceWord ? getCardContent(practiceWord) : null;
   const incompleteCount = words.filter((word) => {
     const content = getCardContent(word);
@@ -84,7 +89,7 @@ export default function SrsView({ words, languageName, translations, getCardStat
 
   function nextCard() {
     setFlipped(false);
-    setPracticeKey(pickRandomKey(words, practiceWord ? getWordKey(practiceWord) : null));
+    setPracticeKey(pickRandomKey(practiceWords, practiceWord ? getWordKey(practiceWord) : null));
   }
 
   function editPracticeCard() {
@@ -158,14 +163,24 @@ export default function SrsView({ words, languageName, translations, getCardStat
                 <button
                   type="button"
                   onClick={nextCard}
-                  disabled={words.length < 2}
+                  disabled={practiceWords.length < 2}
                   className="rounded-xl bg-indigo-600 py-2.5 text-xs font-black text-white hover:bg-indigo-500 disabled:opacity-50"
                 >
                   🔀 Otra palabra
                 </button>
               </div>
               <p className="srs-count text-center text-[11px] text-slate-500">
-                {words.length} {words.length === 1 ? 'tarjeta' : 'tarjetas'} en tu bóveda
+                {practiceWords.length} {practiceWords.length === 1 ? 'tarjeta' : 'tarjetas'} en práctica
+                {restingCount > 0 ? ` · 🟢 ${restingCount} dominadas descansan` : ''}
+              </p>
+            </section>
+          )}
+
+          {mode === 'practice' && !practiceContent && restingCount > 0 && (
+            <section className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-emerald-700/60 p-6 text-center">
+              <span className="text-3xl">🌿</span>
+              <p className="text-sm text-slate-300">
+                Todas tus palabras están en verde y descansan. Volverán tras su próxima evaluación.
               </p>
             </section>
           )}

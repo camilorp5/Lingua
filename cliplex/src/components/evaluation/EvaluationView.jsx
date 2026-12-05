@@ -1,0 +1,416 @@
+import { useEffect, useState } from 'react';
+import QuestionCard from './QuestionCard.jsx';
+import {
+  EVALUATION_DURATION_MS,
+  GREEN_REST_DAYS,
+  MAX_EVALUATION_WORDS,
+  QUESTION_TYPE_LABELS,
+  WEEKDAYS,
+  buildEvaluationQuestions,
+  selectEvaluationWords
+} from '../../utils/weeklyEvaluation.js';
+
+const STATUS_STYLES = {
+  green: { label: 'Verde', dot: 'bg-emerald-400', text: 'text-emerald-300', border: 'border-emerald-500/40' },
+  yellow: { label: 'Amarillo', dot: 'bg-amber-400', text: 'text-amber-300', border: 'border-amber-500/40' },
+  red: { label: 'Rojo', dot: 'bg-rose-500', text: 'text-rose-300', border: 'border-rose-500/40' }
+};
+const cardClass = 'flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4';
+const primaryButton = 'rounded-xl bg-amber-400 py-3 text-sm font-black text-black disabled:opacity-50';
+const secondaryButton = 'rounded-xl border border-slate-700 py-2.5 text-xs font-bold text-slate-200 hover:bg-slate-800';
+
+function formatDateTime(timestamp) {
+  return new Date(timestamp).toLocaleString('es', {
+    weekday: 'long', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+  });
+}
+
+function formatCountdown(ms) {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  return `${minutes}:${String(totalSeconds % 60).padStart(2, '0')}`;
+}
+
+function formatWait(ms) {
+  const minutes = Math.max(1, Math.ceil(ms / 60000));
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  if (days) return `${days} d ${hours} h`;
+  if (hours) return `${hours} h ${minutes % 60} min`;
+  return `${minutes} min`;
+}
+
+function ScheduleForm({ schedule, onConfirm, onCancel }) {
+  const [weekday, setWeekday] = useState(schedule?.weekday ?? 0);
+  const [time, setTime] = useState(schedule
+    ? `${String(schedule.hour).padStart(2, '0')}:${String(schedule.minute).padStart(2, '0')}`
+    : '10:00');
+
+  function submit(event) {
+    event.preventDefault();
+    const [hour, minute] = time.split(':').map(Number);
+    if (!Number.isInteger(hour) || !Number.isInteger(minute)) return;
+    onConfirm({ weekday: Number(weekday), hour, minute });
+  }
+
+  return (
+    <form onSubmit={submit} className={cardClass}>
+      <h3 className="text-sm font-black text-white">📅 ¿Cuándo quieres hacer tu prueba semanal?</h3>
+      <p className="text-xs text-slate-400">
+        La prueba se habilita cada semana desde ese día y hora. Antes no se puede empezar.
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="flex flex-col gap-1 text-xs text-slate-300">
+          Día
+          <select
+            value={weekday}
+            onChange={(event) => setWeekday(event.target.value)}
+            className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+          >
+            {WEEKDAYS.map((name, index) => <option key={name} value={index}>{name}</option>)}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-slate-300">
+          Hora
+          <input
+            type="time"
+            required
+            value={time}
+            onChange={(event) => setTime(event.target.value)}
+            className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+          />
+        </label>
+      </div>
+      {schedule && (
+        <p className="text-[11px] text-amber-300">
+          Al cambiar el horario, la próxima prueba se habilita en la siguiente fecha del nuevo horario.
+        </p>
+      )}
+      <div className="flex gap-2">
+        {onCancel && (
+          <button type="button" onClick={onCancel} className={`${secondaryButton} flex-1`}>Cancelar</button>
+        )}
+        <button type="submit" className={`${primaryButton} flex-1`}>Confirmar horario</button>
+      </div>
+    </form>
+  );
+}
+
+function StatusLegend() {
+  return (
+    <ul className="flex flex-col gap-1.5 text-[11px] text-slate-400">
+      <li><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-emerald-400" />
+        <strong className="text-emerald-300">Verde</strong>: la dominas. Sin videos ni flashcards; vuelve a la prueba en {GREEN_REST_DAYS / 7} semanas.</li>
+      <li><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-amber-400" />
+        <strong className="text-amber-300">Amarillo</strong>: casi. Aparece menos en el feed.</li>
+      <li><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-rose-500" />
+        <strong className="text-rose-300">Rojo</strong>: a repasar. Aparece más en el feed.</li>
+    </ul>
+  );
+}
+
+function RunningTest({ session, onAnswer, onGoTo, onFinish, onPlayWord, speechLang }) {
+  const [clock, setClock] = useState(() => Date.now());
+  const remaining = session.startedAt + EVALUATION_DURATION_MS - clock;
+
+  // Solo muestra el reloj: el cierre por tiempo agotado lo hace useWeeklyEvaluation
+  // (funciona aunque esta vista no esté abierta). El tiempo no se pausa.
+  useEffect(() => {
+    const interval = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const question = session.questions[session.index];
+  const isLast = session.index === session.questions.length - 1;
+  const answeredCount = session.questions.filter((item) => session.answers[item.id] !== undefined && session.answers[item.id] !== '').length;
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="sticky top-0 z-10 flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-950/95 px-4 py-2 backdrop-blur">
+        <span className="text-xs font-bold text-slate-300">
+          Pregunta {session.index + 1} de {session.questions.length}
+          <span className="ml-2 text-slate-500">({answeredCount} respondidas)</span>
+        </span>
+        <span
+          role="timer"
+          aria-label="Tiempo restante"
+          className={`font-mono text-lg font-black ${remaining < 60000 ? 'text-rose-400' : 'text-amber-300'}`}
+        >
+          ⏱ {formatCountdown(remaining)}
+        </span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+        <div
+          className="h-full bg-amber-400 transition-all"
+          style={{ width: `${((session.index + 1) / session.questions.length) * 100}%` }}
+        />
+      </div>
+
+      <QuestionCard
+        key={question.id}
+        question={question}
+        value={session.answers[question.id]}
+        onChange={(value) => onAnswer(question.id, value)}
+        onPlayWord={onPlayWord}
+        speechLang={speechLang}
+      />
+
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => onGoTo(session.index - 1)}
+          disabled={session.index === 0}
+          className={`${secondaryButton} disabled:opacity-40`}
+        >
+          ← Anterior
+        </button>
+        {isLast ? (
+          <button
+            type="button"
+            onClick={() => {
+              const pending = session.questions.length - answeredCount;
+              if (pending && !window.confirm(`Quedan ${pending} preguntas sin responder y contarán como falladas. ¿Finalizar?`)) return;
+              onFinish('finished');
+            }}
+            className="rounded-xl bg-rose-600 py-2.5 text-xs font-black text-white hover:bg-rose-500"
+          >
+            🏁 Finalizar prueba
+          </button>
+        ) : (
+          <button type="button" onClick={() => onGoTo(session.index + 1)} className="rounded-xl bg-indigo-600 py-2.5 text-xs font-black text-white hover:bg-indigo-500">
+            Siguiente →
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function describeAnswer(question, answer) {
+  if (answer === undefined || answer === '') return 'Sin responder';
+  switch (question.type) {
+    case 'true-false': return answer ? 'Verdadero' : 'Falso';
+    case 'multiple-choice':
+    case 'reverse-choice': return question.options[answer] ?? 'Sin responder';
+    case 'matching': return 'Emparejamiento';
+    case 'speaking': return `“${String(answer).split(' | ')[0]}”`;
+    default: return String(answer);
+  }
+}
+
+function describeExpected(question) {
+  switch (question.type) {
+    case 'true-false': return question.answer ? 'Verdadero' : 'Falso';
+    case 'multiple-choice':
+    case 'reverse-choice': return question.options[question.correctIndex];
+    case 'matching': return question.pairs.map((pair) => `${pair.word} → ${question.meanings.find((meaning) => meaning.key === pair.key)?.text}`).join(' · ');
+    case 'listening':
+    case 'speaking': return question.word;
+    default: return question.answer;
+  }
+}
+
+function Results({ result, onClose }) {
+  const words = Object.entries(result.perWord)
+    .sort(([, left], [, right]) => left.ratio - right.ratio);
+  const percent = result.total ? Math.round((result.correct / result.total) * 100) : 0;
+  const counts = words.reduce((current, [, stats]) => ({ ...current, [stats.status]: (current[stats.status] || 0) + 1 }), {});
+
+  return (
+    <div className="flex flex-col gap-3">
+      <section className={`${cardClass} items-center text-center`}>
+        <span className="text-3xl">{percent >= 80 ? '🏆' : percent >= 50 ? '💪' : '📚'}</span>
+        <h3 className="text-2xl font-black text-white">{percent}%</h3>
+        <p className="text-xs text-slate-400">
+          {result.correct} de {result.total} aciertos
+          {result.reason === 'timeout' ? ' · se acabó el tiempo' : ''}
+        </p>
+        <div className="flex gap-3 text-xs font-bold">
+          {['green', 'yellow', 'red'].map((status) => (
+            <span key={status} className={STATUS_STYLES[status].text}>
+              {counts[status] || 0} {STATUS_STYLES[status].label.toLowerCase()}
+            </span>
+          ))}
+        </div>
+      </section>
+
+      <section className={cardClass}>
+        <h3 className="text-sm font-black text-white">Tus palabras</h3>
+        <ul className="flex flex-col gap-2">
+          {words.map(([key, stats]) => (
+            <li key={key} className={`flex items-center justify-between rounded-xl border bg-slate-950 px-3 py-2 ${STATUS_STYLES[stats.status].border}`}>
+              <span className="flex items-center gap-2 text-sm font-bold text-white">
+                <span className={`h-2.5 w-2.5 rounded-full ${STATUS_STYLES[stats.status].dot}`} />
+                {stats.word}
+              </span>
+              <span className={`text-xs font-bold ${STATUS_STYLES[stats.status].text}`}>
+                {stats.correct}/{stats.total} · {STATUS_STYLES[stats.status].label}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <StatusLegend />
+      </section>
+
+      <details className={cardClass}>
+        <summary className="cursor-pointer text-sm font-black text-white">Revisar respuestas</summary>
+        <ol className="mt-2 flex flex-col gap-2">
+          {result.graded.map(({ question, answer, results }) => {
+            const allCorrect = results.every((item) => item.correct);
+            return (
+              <li key={question.id} className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs">
+                <p className="font-bold text-slate-300">
+                  {allCorrect ? '✅' : '❌'} {QUESTION_TYPE_LABELS[question.type]}
+                </p>
+                <p className="mt-1 text-slate-400">Tu respuesta: <span className="text-slate-200">{describeAnswer(question, answer)}</span></p>
+                {!allCorrect && (
+                  <p className="text-slate-400">Correcta: <span className="text-emerald-300">{describeExpected(question)}</span></p>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </details>
+
+      <button type="button" onClick={onClose} className={primaryButton}>Listo</button>
+    </div>
+  );
+}
+
+export default function EvaluationView({
+  lang,
+  languageName,
+  speechLang,
+  words,
+  evaluation,
+  onPlayWord,
+  onGoToVault
+}) {
+  const [isEditingSchedule, setIsEditingSchedule] = useState(false);
+  const {
+    schedule,
+    confirmSchedule,
+    getLanguageData,
+    getLanguageAvailability,
+    statusesByLanguage,
+    now,
+    session,
+    lastResult
+  } = evaluation;
+  const availability = getLanguageAvailability(lang);
+  const languageData = getLanguageData(lang);
+  const statuses = statusesByLanguage[lang] || {};
+  const restingCount = words.filter((entry) => statuses[entry.word.toLocaleLowerCase()] === 'green').length;
+  const eligibleCount = Math.min(words.length - restingCount, MAX_EVALUATION_WORDS);
+
+
+  function start() {
+    const selected = selectEvaluationWords(words, languageData.words, now);
+    const canSpeak = typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+    const questions = buildEvaluationQuestions(selected, { pool: words, canSpeak });
+    evaluation.startSession(lang, selected, questions);
+  }
+
+  let content;
+  if (session && session.lang !== lang) {
+    content = (
+      <section className={cardClass}>
+        <p className="text-sm text-slate-300">Tienes una prueba en curso en otro idioma. Cambia al idioma de esa prueba para continuar.</p>
+      </section>
+    );
+  } else if (session) {
+    content = (
+      <RunningTest
+        session={session}
+        onAnswer={evaluation.answerQuestion}
+        onGoTo={evaluation.goToQuestion}
+        onFinish={evaluation.finishSession}
+        onPlayWord={onPlayWord}
+        speechLang={speechLang}
+      />
+    );
+  } else if (lastResult && lastResult.lang === lang) {
+    content = <Results result={lastResult} onClose={evaluation.dismissResult} />;
+  } else if (!schedule || isEditingSchedule) {
+    content = (
+      <ScheduleForm
+        schedule={schedule}
+        onConfirm={(value) => {
+          confirmSchedule(value);
+          setIsEditingSchedule(false);
+        }}
+        onCancel={schedule ? () => setIsEditingSchedule(false) : undefined}
+      />
+    );
+  } else {
+    const scheduleText = `${WEEKDAYS[schedule.weekday]} a las ${String(schedule.hour).padStart(2, '0')}:${String(schedule.minute).padStart(2, '0')}`;
+    const lastHistory = languageData.history?.[0];
+    content = (
+      <>
+        {availability.status === 'locked' ? (
+          <section className={`${cardClass} items-center text-center`}>
+            <span className="text-3xl">🔒</span>
+            <h3 className="text-sm font-black text-white">
+              {availability.takenThisWeek ? 'Ya hiciste la prueba de esta semana' : 'Tu prueba aún no está disponible'}
+            </h3>
+            <p className="text-xs text-slate-400">
+              Se habilita el <strong className="text-amber-300">{formatDateTime(availability.availableAt)}</strong>
+              {' '}(en {formatWait(availability.availableAt - now)}).
+            </p>
+          </section>
+        ) : words.length === 0 ? (
+          <section className={`${cardClass} items-center text-center`}>
+            <p className="text-sm text-slate-300">Aún no hay palabras en tu bóveda para este idioma.</p>
+            <button type="button" onClick={onGoToVault} className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-black">
+              Ir a la bóveda
+            </button>
+          </section>
+        ) : eligibleCount === 0 ? (
+          <section className={`${cardClass} items-center text-center`}>
+            <span className="text-3xl">🌿</span>
+            <p className="text-sm text-slate-300">
+              Todas tus palabras están en verde y descansando. Añade palabras nuevas o vuelve cuando terminen su descanso.
+            </p>
+          </section>
+        ) : (
+          <section className={cardClass}>
+            <h3 className="text-sm font-black text-white">✅ Tu prueba está disponible</h3>
+            <ul className="flex flex-col gap-1 text-xs text-slate-400">
+              <li>⏱ 10 minutos · {eligibleCount} {eligibleCount === 1 ? 'palabra' : 'palabras'}</li>
+              <li>Verdadero/falso, opción múltiple, emparejar, listening, speaking, completar frases y más.</li>
+              {restingCount > 0 && <li>🌿 {restingCount} en verde descansan esta vez.</li>}
+            </ul>
+            <button type="button" onClick={start} className={primaryButton}>Comenzar prueba</button>
+          </section>
+        )}
+
+        <section className={cardClass}>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-slate-400">Horario: <strong className="text-white">{scheduleText}</strong></p>
+            <button type="button" onClick={() => setIsEditingSchedule(true)} className="text-xs font-bold text-amber-400 hover:text-amber-300">
+              Cambiar
+            </button>
+          </div>
+          {lastHistory && (
+            <p className="text-xs text-slate-500">
+              Última prueba: {formatDateTime(Date.parse(lastHistory.takenAt))} · {lastHistory.correct}/{lastHistory.total} aciertos
+            </p>
+          )}
+          <StatusLegend />
+        </section>
+      </>
+    );
+  }
+
+  return (
+    <div className="app-view w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
+      <header className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-center">
+        <h2 className="text-lg font-black text-white">📝 Evaluación semanal</h2>
+        <p className="text-xs text-slate-400 mt-1">
+          Pon a prueba las palabras de tu bóveda{languageName ? ` · ${languageName}` : ''}
+        </p>
+      </header>
+      {content}
+    </div>
+  );
+}

@@ -7,7 +7,8 @@ export default function ProfileView({
   settings,
   onSelectProfile,
   onCreateProfile,
-  onUpdate
+  onUpdate,
+  onOpenImport
 }) {
   const [newProfileName, setNewProfileName] = useState('');
 
@@ -68,6 +69,22 @@ export default function ProfileView({
           </button>
         </form>
       </section>
+
+      {onOpenImport && (
+        <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-white">Importar video</h2>
+            <p className="text-xs text-slate-400 mt-1">Crea una lección a partir de un enlace de YouTube o Shorts.</p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenImport}
+            className="rounded-xl border border-slate-700 py-2.5 text-sm font-bold text-slate-200 hover:border-amber-400 hover:text-amber-300"
+          >
+            🔗 Importar desde YouTube
+          </button>
+        </section>
+      )}
 
       <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
         <div>
