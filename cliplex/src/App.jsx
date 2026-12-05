@@ -13,6 +13,8 @@ import { UI_TRANSLATIONS } from './config/translations.js';
 import { LANGUAGES } from './config/languages.js';
 import useBlockedVideos from './hooks/useBlockedVideos.js';
 import useVault from './hooks/useVault.js';
+import useCardGeneration from './hooks/useCardGeneration.js';
+import { needsGeneratedContent } from './utils/flashcards.js';
 import useProfileSettings from './hooks/useProfileSettings.js';
 import useWordClips from './hooks/useWordClips.js';
 import { blockClip, evaluateSentence, fetchWordClips, importVideo } from './services/apiClient.js';
@@ -108,8 +110,10 @@ export default function App() {
     removeWord,
     isWordInVault,
     updateWordCard,
+    setGeneratedCard,
     storageError
   } = useVault(activeProfileId, profiles[0]?.id);
+  const { requestCard, getCardStatus } = useCardGeneration(setGeneratedCard, activeProfileId);
   const { isVideoBlocked, blockVideo } = useBlockedVideos(activeProfileId);
   const vaultWords = vaults[vaultLanguage] || EMPTY_VAULT;
   const translations = UI_TRANSLATIONS[uiLang] || UI_TRANSLATIONS.es;
@@ -169,6 +173,28 @@ export default function App() {
     loadWordClips(currentWord.word, controller.signal);
     return () => controller.abort();
   }, [currentWord?.word, hasChosenProfile, loadWordClips, targetLang, vaultLanguage, vaultWords.length]);
+
+  // Flashcards: al añadir una palabra se genera (con Groq) su significado y un ejemplo en el
+  // idioma de la palabra. El guardado no espera a la IA; el contenido llega después.
+  function addWordToVault(wordObj, language) {
+    const word = wordObj?.word?.trim();
+    const isNew = Boolean(word) && !isWordInVault(word, language);
+    addWord(wordObj, language);
+    if (isNew) requestCard(word, language);
+  }
+
+  function toggleWordInVault(wordObj, language) {
+    const isAdding = Boolean(wordObj?.word) && !isWordInVault(wordObj.word, language);
+    toggleVault(wordObj, language);
+    if (isAdding) requestCard(wordObj.word, language);
+  }
+
+  // Palabras guardadas antes de esta función (o cuya generación quedó a medias): se completan
+  // en segundo plano. Cada palabra se pide una sola vez por sesión.
+  useEffect(() => {
+    if (!hasChosenProfile) return;
+    vaultWords.filter(needsGeneratedContent).forEach((entry) => requestCard(entry.word, vaultLanguage));
+  }, [hasChosenProfile, requestCard, vaultLanguage, vaultWords]);
 
   // Lista de palabras con audio local, para saber al instante si hay que usar la voz del navegador.
   useEffect(() => {
@@ -501,7 +527,7 @@ export default function App() {
                   onSetPlaybackSpeed={setPlaybackSpeed}
                   onPlaySentence={(sentence) => playClipAudio(sentence)}
                   onPlayWord={() => playWordAudio(currentWord?.word, targetLang)}
-                  onToggleVault={() => currentWord && toggleVault(currentWord, targetLang)}
+                  onToggleVault={() => currentWord && toggleWordInVault(currentWord, targetLang)}
                   onToggleTranslation={() => setHideTranslation((hidden) => !hidden)}
                   onSelectWord={(selection) => setSelectedWordModal({ ...selection, targetLang })}
                   onNextClip={goToNextClip}
@@ -543,8 +569,9 @@ export default function App() {
                   key={`${activeProfileId}:${vaultLanguage}`}
                   words={vaultWords}
                   languageName={LANGUAGES.find((language) => language.code === vaultLanguage)?.name}
-                  uiLang={uiLang}
                   translations={translations}
+                  getCardStatus={(word) => getCardStatus(word, vaultLanguage)}
+                  onRetryCard={(word) => requestCard(word, vaultLanguage, { retry: true })}
                   onSaveCard={(wordEntry, card) => updateWordCard(wordEntry.word, vaultLanguage, card)}
                   onSpeak={(word, text) => playWordAudio(word, vaultLanguage, 0.9, text)}
                   onGoToVault={() => setActiveTab('vault')}
@@ -557,7 +584,7 @@ export default function App() {
                   targetLang={vaultLanguage}
                   uiLang={uiLang}
                   translations={translations}
-                  onAdd={addWord}
+                  onAdd={addWordToVault}
                   onLanguageChange={setVaultLanguage}
                   onSearchAndMix={searchAndMixVaultClips}
                   isSearching={isSearchingVault}
@@ -594,7 +621,7 @@ export default function App() {
               onClose={() => setSelectedWordModal(null)}
               onPlay={() => playWordAudio(selectedWordModal?.word, selectedWordModal?.targetLang || targetLang)}
               onSave={() => {
-                toggleVault({
+                toggleWordInVault({
                   word: selectedWordModal?.word,
                   phonetic: '/native/',
                   dictionaryMeaning: fallbackMeaning ? { [uiLang]: fallbackMeaning } : {}

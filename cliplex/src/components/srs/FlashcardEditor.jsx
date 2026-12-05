@@ -3,9 +3,9 @@ import { getCardContent, getWordKey } from '../../utils/flashcards.js';
 
 const FIELD_CLASS = 'w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white placeholder:text-slate-600 focus:border-amber-400 focus:outline-none';
 
-function CardForm({ wordEntry, uiLang, onSave, onCancel }) {
+function CardForm({ wordEntry, onSave, onCancel }) {
   const [draft, setDraft] = useState(() => {
-    const { front, meaning, example } = getCardContent(wordEntry, uiLang);
+    const { front, meaning, example } = getCardContent(wordEntry);
     return { front, meaning, example };
   });
   const id = `card-${getWordKey(wordEntry).replace(/[^\p{L}\p{N}]+/gu, '-')}`;
@@ -79,7 +79,7 @@ function CardForm({ wordEntry, uiLang, onSave, onCancel }) {
   );
 }
 
-export default function FlashcardEditor({ words, uiLang, editingKey, onEditingKeyChange, onSaveCard }) {
+export default function FlashcardEditor({ words, getCardStatus, editingKey, onEditingKeyChange, onSaveCard }) {
   const [savedKey, setSavedKey] = useState(null);
 
   useEffect(() => {
@@ -92,7 +92,8 @@ export default function FlashcardEditor({ words, uiLang, editingKey, onEditingKe
     <ul className="flex flex-col gap-2" aria-label="Tarjetas de la bóveda">
       {words.map((wordEntry) => {
         const key = getWordKey(wordEntry);
-        const content = getCardContent(wordEntry, uiLang);
+        const content = getCardContent(wordEntry);
+        const isGenerating = getCardStatus(wordEntry.word) === 'generating';
         const isEditing = editingKey === key;
 
         return (
@@ -101,10 +102,10 @@ export default function FlashcardEditor({ words, uiLang, editingKey, onEditingKe
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-bold text-white">{content.front}</p>
                 <p className={`truncate text-xs ${content.meaning ? 'text-slate-400' : 'italic text-slate-600'}`}>
-                  {content.meaning || 'Sin significado'}
+                  {content.meaning || (isGenerating ? '✨ Generando significado…' : 'Sin significado')}
                 </p>
                 <p className={`truncate text-xs italic ${content.example ? 'text-slate-500' : 'text-slate-600'}`}>
-                  {content.example ? `“${content.example}”` : 'Sin frase de ejemplo'}
+                  {content.example ? `“${content.example}”` : isGenerating ? 'Generando ejemplo…' : 'Sin frase de ejemplo'}
                 </p>
               </div>
               {savedKey === key && (
@@ -125,9 +126,8 @@ export default function FlashcardEditor({ words, uiLang, editingKey, onEditingKe
             </div>
             {isEditing && (
               <CardForm
-                key={wordEntry.card?.updatedAt || key}
+                key={wordEntry.card?.updatedAt || wordEntry.aiCard?.generatedAt || key}
                 wordEntry={wordEntry}
-                uiLang={uiLang}
                 onCancel={() => onEditingKeyChange(null)}
                 onSave={(draft) => {
                   onSaveCard(wordEntry, draft);

@@ -10,7 +10,7 @@ function pickRandomKey(words, excludeKey) {
   return getWordKey(candidates[Math.floor(Math.random() * candidates.length)]);
 }
 
-function Flashcard({ content, flipped, onFlip, onSpeak }) {
+function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry }) {
   const faceClass = 'srs-face absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-3xl border p-6 text-center [backface-visibility:hidden]';
 
   return (
@@ -32,16 +32,28 @@ function Flashcard({ content, flipped, onFlip, onSpeak }) {
         <div className={`${faceClass} border-indigo-500/30 bg-gradient-to-br from-indigo-950 to-slate-950 [transform:rotateY(180deg)]`}>
           <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300">Significado</span>
           <p className={`break-words text-lg font-bold ${content.meaning ? 'text-white' : 'italic text-slate-500'}`}>
-            {content.meaning || 'Sin significado todavía'}
+            {content.meaning || {
+              generating: '✨ Generando significado…',
+              unknown: 'La IA no conoce esta palabra: edita la tarjeta para escribir su significado'
+            }[status] || 'Sin significado todavía'}
           </p>
           <div className="w-full border-t border-indigo-500/20 pt-3">
             <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300">Ejemplo</span>
             <p className={`mt-1 break-words text-sm italic ${content.example ? 'text-slate-200' : 'text-slate-500'}`}>
-              {content.example ? `“${content.example}”` : 'Sin frase de ejemplo'}
+              {content.example ? `“${content.example}”` : status === 'generating' ? 'Generando ejemplo…' : 'Sin frase de ejemplo'}
             </p>
           </div>
         </div>
       </button>
+      {flipped && status === 'failed' && !content.meaning && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-indigo-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-indigo-500"
+        >
+          ✨ Reintentar generar
+        </button>
+      )}
       {!flipped && (
         <button
           type="button"
@@ -56,7 +68,7 @@ function Flashcard({ content, flipped, onFlip, onSpeak }) {
   );
 }
 
-export default function SrsView({ words, languageName, uiLang, translations, onSaveCard, onSpeak, onGoToVault }) {
+export default function SrsView({ words, languageName, translations, getCardStatus, onRetryCard, onSaveCard, onSpeak, onGoToVault }) {
   const [mode, setMode] = useState('practice');
   const [practiceKey, setPracticeKey] = useState(() => pickRandomKey(words, null));
   const [flipped, setFlipped] = useState(false);
@@ -64,9 +76,9 @@ export default function SrsView({ words, languageName, uiLang, translations, onS
 
   // Si la palabra en práctica ya no está en la bóveda, se usa la primera disponible.
   const practiceWord = words.find((word) => getWordKey(word) === practiceKey) || words[0];
-  const practiceContent = practiceWord ? getCardContent(practiceWord, uiLang) : null;
+  const practiceContent = practiceWord ? getCardContent(practiceWord) : null;
   const incompleteCount = words.filter((word) => {
-    const content = getCardContent(word, uiLang);
+    const content = getCardContent(word);
     return !content.meaning || !content.example;
   }).length;
 
@@ -129,9 +141,11 @@ export default function SrsView({ words, languageName, uiLang, translations, onS
               <Flashcard
                 key={getWordKey(practiceWord)}
                 content={practiceContent}
+                status={getCardStatus(practiceWord.word)}
                 flipped={flipped}
                 onFlip={() => setFlipped((current) => !current)}
                 onSpeak={() => onSpeak(practiceWord.word, practiceContent.front)}
+                onRetry={() => onRetryCard(practiceWord.word)}
               />
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -159,7 +173,7 @@ export default function SrsView({ words, languageName, uiLang, translations, onS
           {mode === 'edit' && (
             <FlashcardEditor
               words={words}
-              uiLang={uiLang}
+              getCardStatus={getCardStatus}
               editingKey={editingKey}
               onEditingKeyChange={setEditingKey}
               onSaveCard={onSaveCard}

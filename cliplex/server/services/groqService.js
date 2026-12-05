@@ -268,7 +268,7 @@ export function generateLearningClips({ word, targetLang, uiLang }) {
   );
 }
 
-const MORPHOLOGY_LANGUAGE_NAMES = {
+export const LANGUAGE_NAMES = {
   en: 'English',
   es: 'Spanish',
   pt: 'Brazilian Portuguese (pt-BR)',
@@ -281,7 +281,7 @@ const MORPHOLOGY_LANGUAGE_NAMES = {
  * La validación y el límite de 3 se aplican en wordVariants.js.
  */
 export function getInflectedForms({ word, lang }) {
-  const languageName = MORPHOLOGY_LANGUAGE_NAMES[lang] || lang;
+  const languageName = LANGUAGE_NAMES[lang] || lang;
   return generateJson(
     `You are a morphology assistant for a language-learning app that searches video subtitles.
 Language: ${languageName}
@@ -313,5 +313,33 @@ Write every form in lowercase, in standard orthography, exactly as it would appe
       required: ['partOfSpeech', 'inflects', 'forms']
     },
     { temperature: 0, schemaName: 'inflected_forms' }
+  );
+}
+
+/**
+ * Contenido por defecto de la flashcard de una palabra: significado y frase de ejemplo,
+ * ambos en el idioma de la palabra (nunca traducidos) y en tono cotidiano.
+ * Los límites de longitud se aplican de nuevo en flashcardContent.js.
+ */
+export function generateFlashcardContent({ word, lang, maxMeaningLength, maxExampleLength }) {
+  const languageName = LANGUAGE_NAMES[lang] || lang;
+  return generateJson(
+    `You write flashcards for someone learning ${languageName} through videos and everyday conversations.
+Word or expression: "${word}"
+
+Write BOTH fields entirely in ${languageName}${lang === 'pt' ? ', as spoken in Brazil' : ''}. Never translate the word or the explanation into any other language, and never mention other languages.
+- "meaning": explain what it means the way a friend would in a casual chat: simple, natural, everyday words. No dictionary or academic style, no grammar labels (verb, noun...), no "it is defined as", no quotes. Mention its most common everyday sense. At most ${maxMeaningLength} characters.
+- "example": one natural sentence a native speaker would really say in daily life, using the word or one of its forms, in its real everyday sense. No quotes. At most ${maxExampleLength} characters.
+- "known": true only if you are certain what this exact word means in ${languageName}. If it is rare, unfamiliar, misspelled or you are guessing, set "known" to false and leave "meaning" and "example" empty. Never invent a meaning.`,
+    {
+      type: 'object',
+      properties: {
+        known: { type: 'boolean' },
+        meaning: { type: 'string' },
+        example: { type: 'string' }
+      },
+      required: ['known', 'meaning', 'example']
+    },
+    { temperature: 0.3, schemaName: 'flashcard_content' }
   );
 }

@@ -101,6 +101,20 @@ export async function blockClip({ profileId, word, targetLang, videoId }) {
   return data;
 }
 
+/**
+ * Significado y frase de ejemplo por defecto para la flashcard, en el idioma de la palabra.
+ * Lanza un error si el backend no pudo generarlos (sin Groq, límite de uso, red...).
+ */
+export async function fetchFlashcardContent({ word, lang, signal }) {
+  const params = new URLSearchParams({ word, lang });
+  const res = await fetch(`${API_BASE_URL}/api/flashcard-content?${params.toString()}`, { signal });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || typeof data?.meaning !== 'string' || typeof data?.example !== 'string') {
+    throw Object.assign(new Error(data?.error || `Error HTTP ${res.status}`), { status: res.status });
+  }
+  return { meaning: data.meaning, example: data.example };
+}
+
 export async function lookupWord({ word, targetLang, uiLang, sentenceContext = '' }) {
   if (!word) return null;
 

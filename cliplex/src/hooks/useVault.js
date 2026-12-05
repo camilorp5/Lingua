@@ -182,9 +182,35 @@ export default function useVault(profileId, migrationProfileId = profileId) {
     }));
   }, [setVaults]);
 
+  // Guarda el contenido generado por IA (significado y ejemplo en el idioma de la palabra).
+  // Va aparte de `card`: si el usuario ya editó la tarjeta, su versión sigue mandando.
+  const setGeneratedCard = useCallback((word, language, content) => {
+    setVaults((current) => {
+      const words = current[language] || [];
+      if (!words.some((item) => item.word.toLowerCase() === word.toLowerCase())) return current;
+      return {
+        ...current,
+        [language]: words.map((item) => (
+          item.word.toLowerCase() === word.toLowerCase()
+            ? {
+                ...item,
+                aiCard: {
+                  meaning: content.meaning,
+                  example: content.example,
+                  lang: language,
+                  generatedAt: new Date().toISOString()
+                }
+              }
+            : item
+        ))
+      };
+    });
+  }, [setVaults]);
+
   return {
     vaults,
     updateWordCard,
+    setGeneratedCard,
     toggleVault,
     addWord,
     removeWord,

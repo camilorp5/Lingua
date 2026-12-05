@@ -5,6 +5,8 @@ import cors from 'cors';
 import { findClipsForWord } from './services/youtubeService.js';
 import { logYouTubeNetworkConfig } from './services/youtubeNetwork.js';
 import { resolveAppLanguage } from './services/languagePolicy.js';
+import { FLASHCARD_LANGUAGES, getFlashcardContent, isValidFlashcardWord } from './services/flashcardContent.js';
+import { isGroqConfigured } from './services/groqService.js';
 import {
   AUDIO_CONTENT_TYPES,
   PRONUNCIATION_LANGUAGES,
@@ -193,6 +195,31 @@ app.post('/api/admin/purge-word', async (req, res) => {
   } catch (err) {
     console.error('[Server] Error en /api/admin/purge-word:', err);
     return res.status(500).json({ error: 'No se pudo limpiar la caché' });
+  }
+});
+
+// Contenido por defecto de la flashcard (significado y ejemplo en el idioma de la palabra).
+app.get('/api/flashcard-content', async (req, res) => {
+  const { word } = req.query;
+  const lang = resolveAppLanguage(req.query.lang ?? '');
+  if (!FLASHCARD_LANGUAGES.includes(lang)) {
+    return res.status(400).json({ error: 'Idioma no soportado' });
+  }
+  if (!isValidFlashcardWord(word)) {
+    return res.status(400).json({ error: 'Palabra inválida' });
+  }
+  if (!isGroqConfigured()) {
+    return res.status(503).json({ error: 'Groq no está configurado (GROQ_API_KEY).' });
+  }
+
+  try {
+    const content = await getFlashcardContent(word, lang);
+    return res.json({ word: word.trim(), lang, ...content });
+  } catch (err) {
+    const status = [422, 429, 503, 504].includes(err?.status) ? err.status : 502;
+    console.error('[Server] Error en /api/flashcard-content:', err?.message || err);
+    if (err?.retryAfterMs) res.set('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
+    return res.status(status).json({ error: 'No se pudo generar el contenido de la tarjeta.' });
   }
 });
 
