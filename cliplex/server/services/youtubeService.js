@@ -12,12 +12,14 @@ import {
   getSubtitleLanguageRank,
   getSubtitleVariants,
   getYtDlpSubtitlePatterns,
+  isDeclaredLanguageAccepted,
   isExcludedLanguageVariant,
   isLanguageMatch
 } from './languagePolicy.js';
 import { getWordVariants } from './wordVariants.js';
 import { getQdrantConfig, getVideoPointId as getTranscriptPointId, qdrantRequest } from './qdrantClient.js';
 import { getBannedVideoIds, withoutBannedClips } from './bannedVideos.js';
+import { getChannelLibrary } from './channelLibrary.js';
 
 const execFile = promisify(execFileCallback);
 const TRANSCRIPT_TIMEOUT_MS = 60_000;
@@ -29,6 +31,8 @@ const PRODUCTION_RATE_LIMIT_COOLDOWN_MS = 15 * 60 * 1000;
 
 const SEARCH_RESULT_LIMIT = 50;
 const CLIP_RESULT_LIMIT = 10;
+// Clips como máximo por cada video de los canales preferidos (son videos largos).
+const MAX_CLIPS_PER_CHANNEL_VIDEO = 2;
 let transcriptRequestQueue = Promise.resolve();
 let lastTranscriptRequestTime = 0;
 let transcriptCircuitOpenUntil = 0;
@@ -55,13 +59,8 @@ async function fetchYouTubeJson(endpoint, params, apiKey) {
 }
 
 function isNativeVideo(snippet, lang) {
-  const declaredLanguages = [snippet?.defaultLanguage, snippet?.defaultAudioLanguage]
-    .filter((language) => typeof language === 'string' && language.trim());
-
-  // Si cualquiera de los idiomas declarados es una variante excluida (pt-PT), se rechaza.
-  if (declaredLanguages.some((language) => isExcludedLanguageVariant(language, lang))) return false;
-  return declaredLanguages.length === 0
-    || declaredLanguages.some((language) => isLanguageMatch(language, lang));
+  // Se acepta si declara "pt" o "pt-BR" aunque también figure "pt-PT"; solo pt-PT se rechaza.
+  return isDeclaredLanguageAccepted([snippet?.defaultLanguage, snippet?.defaultAudioLanguage], lang);
 }
 
 function normalizeSearchText(value) {
@@ -1050,6 +1049,65 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
   return prioritizeExactMatches(matchedClips);
 }
 
+/** Transcripción de un video (youtube-transcript y luego yt-dlp), para `npm run cache-channels`. */
+export function fetchVideoTranscript(videoId, lang) {
+  return requestTranscript(videoId, lang);
+}
+
+/** Mismo criterio de idioma que la búsqueda normal (rechaza p. ej. pt-PT). */
+export function isVideoLanguageAllowed(languages, lang) {
+  const [defaultLanguage, defaultAudioLanguage] = languages;
+  return isNativeVideo({ defaultLanguage, defaultAudioLanguage }, lang);
+}
+
+// Índices de las líneas con la palabra: exactas, o si no hay ninguna, con alguna variante.
+function findAllWordMatches(transcript, matcher) {
+  const exact = [];
+  transcript.forEach((line, index) => {
+    if (transcriptContainsWord(line.text, matcher.exact)) exact.push(index);
+  });
+  if (exact.length || !matcher.variants.length) return { indexes: exact, matchType: 'exact' };
+  const variant = [];
+  transcript.forEach((line, index) => {
+    if (transcriptContainsWord(line.text, matcher.any)) variant.push(index);
+  });
+  return { indexes: variant, matchType: 'variant' };
+}
+
+/**
+ * Clips de la palabra en los videos guardados de los canales preferidos
+ * (server/config/preferredChannels.js). Hasta MAX_CLIPS_PER_CHANNEL_VIDEO por video,
+ * en momentos distintos y sin solaparse.
+ */
+async function findChannelClipsForWord(word, lang, matcher, bannedIds) {
+  const library = await getChannelLibrary(lang);
+  const clips = [];
+  // Los "cortes" de un canal repiten fragmentos de sus episodios: no se repite la misma frase.
+  const seenSentences = new Set();
+  for (const video of shuffleClips(library)) {
+    if (bannedIds.has(video.videoId) || isExcludedLanguageVariant(video.transcriptLanguage, lang)) continue;
+    const transcript = normalizeTranscriptSegments(video.transcript);
+    if (!transcript) continue;
+    const { indexes, matchType } = findAllWordMatches(transcript, matcher);
+    const windows = [];
+    for (const index of shuffleClips(indexes)) {
+      const window = getMatchWindow(transcript, index);
+      if (windows.some((other) => window.startSec < other.endSec && other.startSec < window.endSec)) continue;
+      // Clave: la línea con la palabra y su contexto inmediato, sin puntuación ni espacios.
+      const sentenceKey = normalizeWord(transcript.slice(Math.max(0, index - 1), index + 2).map((line) => line.text).join(' '))
+        .replace(/[^\p{L}\p{N}]+/gu, '');
+      const lineKey = normalizeWord(transcript[index].text).replace(/[^\p{L}\p{N}]+/gu, '');
+      if ([...seenSentences].some((seen) => seen.includes(lineKey))) continue;
+      seenSentences.add(sentenceKey);
+      windows.push(window);
+      if (windows.length >= MAX_CLIPS_PER_CHANNEL_VIDEO) break;
+    }
+    windows.forEach((window) => clips.push(annotateClip(buildClip(video, transcript, window), matcher, matchType)));
+  }
+  console.info(`[Canales preferidos] palabra="${word}" idioma=${lang} videos=${library.length} clips=${clips.length}.`);
+  return prioritizeExactMatches(clips).slice(0, CLIP_RESULT_LIMIT);
+}
+
 export async function findClipsForWord(word, lang = 'en') {
   return withoutBannedClips(await findClipsExcludingBanned(word, lang), await getBannedVideoIds());
 }
@@ -1062,6 +1120,20 @@ async function findClipsExcludingBanned(word, lang) {
   if (variants.length) {
     console.info(`[Diagnóstico búsqueda] palabra="${word}" idioma=${lang} variantes=${variants.join(', ')}.`);
   }
+
+  // 1. Prioridad: videos guardados de los canales preferidos. Si la palabra aparece ahí,
+  //    se devuelven esos clips; si no (o si falla la consulta), sigue la búsqueda normal.
+  try {
+    const channelClips = await findChannelClipsForWord(word, lang, matcher, bannedIds);
+    if (channelClips.length) {
+      console.info(`[Diagnóstico búsqueda] fin palabra="${word}" idioma=${lang} fuente=canales preferidos clipsDevueltos=${channelClips.length}.`);
+      return channelClips;
+    }
+  } catch (error) {
+    console.warn(`[Canales preferidos] No se pudo consultar la biblioteca para "${word}": ${error.message}`);
+  }
+
+  // 2. Búsqueda normal (sin cambios).
   const cachedClips = await getCachedFallback(word, lang, matcher, bannedIds);
   if (cachedClips.length >= CLIP_RESULT_LIMIT) {
     console.info(`[Diagnóstico búsqueda] fin palabra="${word}" idioma=${lang} fuente=Qdrant cacheados=${cachedClips.length} clipsDevueltos=${CLIP_RESULT_LIMIT}.`);

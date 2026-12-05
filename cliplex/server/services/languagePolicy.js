@@ -42,6 +42,19 @@ export function isLanguageMatch(language, expectedLanguage) {
     && !isExcludedLanguageVariant(language, expectedLanguage);
 }
 
+/**
+ * ¿Los idiomas declarados por un video encajan con el idioma buscado?
+ * - Sin idiomas declarados: se acepta (no hay información en contra).
+ * - Se acepta si alguno coincide sin ser una variante excluida ("pt" o "pt-BR"), aunque en la
+ *   lista también figure una excluida ("pt-PT").
+ * - Se rechaza si solo hay variantes excluidas u otros idiomas.
+ */
+export function isDeclaredLanguageAccepted(languages, expectedLanguage) {
+  const declared = (Array.isArray(languages) ? languages : [])
+    .filter((language) => typeof language === 'string' && language.trim());
+  return declared.length === 0 || declared.some((language) => isLanguageMatch(language, expectedLanguage));
+}
+
 /** Códigos de pista a probar, en orden de preferencia (coincidencia exacta). */
 export function getSubtitleVariants(language) {
   const policy = getPolicy(language);

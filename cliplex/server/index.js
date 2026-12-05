@@ -14,7 +14,12 @@ import {
   findPronunciationFile,
   listPronunciationWords
 } from './services/pronunciationAudio.js';
-import { getSearchCacheKey, normalizeSearchWord, purgeSearchCacheForWord } from './cache/searchCache.js';
+import {
+  getSearchCacheKey,
+  normalizeSearchWord,
+  purgeSearchCacheForLanguage,
+  purgeSearchCacheForWord
+} from './cache/searchCache.js';
 import {
   getCachedValue,
   initializeCacheStore,
@@ -230,7 +235,10 @@ app.post('/api/admin/purge-word', async (req, res) => {
   }
 
   try {
-    const deletedSearches = await purgeSearchCacheForWord(targetLang, word);
+    // word="*": todas las búsquedas del idioma (lo usa `npm run cache-channels`).
+    const deletedSearches = word.trim() === '*'
+      ? await purgeSearchCacheForLanguage(targetLang)
+      : await purgeSearchCacheForWord(targetLang, word);
     console.log(`[Server] Caché de búsqueda limpiada para "${normalizeSearchWord(word)}" (${targetLang}): ${deletedSearches} entradas.`);
     return res.json({ ok: true, deletedSearches });
   } catch (err) {

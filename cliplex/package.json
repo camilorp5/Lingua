@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "warm-cache": "node server/scripts/warmCache.js",
     "refresh-videos": "node server/scripts/refreshVideos.js",
+    "cache-channels": "node server/scripts/cacheChannels.js",
     "test": "node --test \"server/tests/**/*.test.js\""
   },
   "dependencies": {

@@ -36,6 +36,21 @@ In another terminal, run `npm run dev`. The Vite development server proxies `/ap
 
 Without configured API keys, curated local clips remain available. Requests to external services show an error in the corresponding view rather than returning fabricated results.
 
+## Preferred channels
+
+`server/config/preferredChannels.js` maps each language to a list of YouTube channel handles, for example `pt: ['@portadosfundos']`. `npm run cache-channels` randomly picks 10 videos longer than 10 minutes from each channel (with subtitles in that language and not banned). It stores their transcripts in Qdrant, in the `<QDRANT_COLLECTION>-channels` collection (or `QDRANT_CHANNELS_COLLECTION`).
+
+When searching a word, the API first looks for it in those videos, with up to 2 clips per video and no repeated sentences. If the word does not appear there, the normal search runs unchanged.
+
+```sh
+npm run cache-channels -- --dry-run   # preview the random picks
+npm run cache-channels                # fill channels that have fewer than 10 videos
+npm run cache-channels -- --refresh   # new random selection
+npm run cache-channels -- --prune     # drop videos of channels removed from the config
+```
+
+Run it from your local network. Afterwards it clears that language's search cache, locally and on `CLIPLEX_ADMIN_URLS`.
+
 ## Deleted (banned) videos
 
 Deleting a video in the app bans it globally: it is never shown, cached or downloaded again, for any word or profile. The ban list lives in Qdrant (collection `<QDRANT_COLLECTION>-banned`, or `QDRANT_BANNED_COLLECTION`), so it survives Render redeploys. Local servers, Render and the scripts all share it. The browser also sends its locally saved deletions to `POST /api/clips/banned` when a profile is opened, which picks up videos deleted before this feature existed.
@@ -91,4 +106,5 @@ The API stores searches and per-profile blocked videos in `server/cache/clip-cac
 - `npm run lint` — ESLint
 - `npm run warm-cache -- --lang <code> <words...>` — prefill Qdrant from your local network
 - `npm run refresh-videos` — refresh current words' videos, never bringing back banned ones
+- `npm run cache-channels` — cache random long videos from the preferred channels
 - `npm run warm-cache -- --lang <code> --refresh [--dry-run] <words...>` — delete the cached videos and searches for those words (Qdrant, local cache and the servers in `CLIPLEX_ADMIN_URLS`), then download them again
