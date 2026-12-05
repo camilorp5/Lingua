@@ -27,70 +27,44 @@ body {
 }
 
 /*
- * Una sola interfaz que se adapta al espacio disponible.
- *
- * - Pantallas pequeñas o bajas (celular, celular en horizontal, ventanas muy bajas):
- *   la app ocupa todo el alto visible (dvh, sin la barra del navegador) en una columna
- *   de ancho legible, respetando las zonas seguras (notch).
- * - Con espacio suficiente (tablet, PC): silueta de teléfono cuyo alto se limita al
- *   viewport disponible y cuyo ancho se deriva del alto con una proporción acotada.
- *
- * El marco es un contenedor de tamaño: dentro se usan unidades cqh/cqw para escalar
- * subtítulos, tarjetas y controles según el marco, no según la ventana.
+ * Una sola interfaz a pantalla completa en todos los dispositivos (celular, tablet y PC):
+ * ocupa todo el alto visible (dvh, sin la barra del navegador) y todo el ancho, respetando
+ * las zonas seguras (notch). El marco es un contenedor de tamaño: dentro se usan unidades
+ * cqh/cqw para escalar subtítulos, tarjetas y controles según el espacio de la app.
  */
 .app-stage {
-  --stage-pad: 0px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   width: 100%;
   height: 100vh;
   height: 100dvh;
-  padding: var(--stage-pad);
   overflow: hidden;
-  background:
-    radial-gradient(ellipse at top, rgb(30 41 59 / 0.35), transparent 60%),
-    #020617;
+  background: #020617;
 }
 
 .app-frame {
   position: relative;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
   background: #000;
   container-name: app;
   container-type: size;
-  height: 100vh;
-  height: 100dvh;
-  /* Columna legible: en vertical usa todo el ancho; en horizontal no se estira de lado a lado. */
-  width: min(100vw, max(360px, 100vh * 0.62));
-  width: min(100vw, max(360px, 100dvh * 0.62));
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
-@media (min-width: 640px) and (min-height: 560px) {
-  .app-stage {
-    --stage-pad: clamp(12px, 3vmin, 32px);
-  }
-
-  .app-frame {
-    --frame-height: min(100vh - 2 * var(--stage-pad), 920px);
-    --frame-height: min(100dvh - 2 * var(--stage-pad), 920px);
-    height: var(--frame-height);
-    /* Proporción de teléfono (~1:2), entre 360px y 470px, sin superar el ancho disponible. */
-    width: min(100vw - 2 * var(--stage-pad), clamp(360px, var(--frame-height) * 0.5, 470px));
-    padding: 0;
-    border: clamp(6px, 1vmin, 10px) solid #1e293b;
-    border-radius: clamp(28px, 5.5vmin, 52px);
-    box-shadow: 0 0 50px rgb(0 0 0 / 0.8);
-  }
+/*
+ * Vistas de contenido (repaso, bóveda, perfil...): el scroll ocupa todo el ancho, pero el
+ * contenido se centra en una columna legible para que no se estire en pantallas anchas.
+ */
+.app-view {
+  padding-inline: max(1rem, (100% - 42rem) / 2);
 }
 
 /* Marcos bajos (celular en horizontal, ventanas muy bajas): la práctica SRS prioriza la tarjeta. */
 @container app (max-height: 520px) {
   .srs-view {
-    padding: 0.75rem;
+    padding-block: 0.75rem;
     gap: 0.5rem;
   }
 

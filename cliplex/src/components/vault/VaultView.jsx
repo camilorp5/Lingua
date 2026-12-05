@@ -37,7 +37,7 @@ export default function VaultView({
   }
 
   return (
-    <div className="w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
+    <div className="app-view w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
       <header className="flex justify-between items-center border-b border-slate-800 pb-3">
         <div>
           <h2 className="text-lg font-black text-white">{translations.vault}</h2>

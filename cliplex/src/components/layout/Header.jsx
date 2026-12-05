@@ -9,7 +9,7 @@ export default function Header({
   title
 }) {
   return (
-    <header className="px-[clamp(0.75rem,4cqw,1rem)] py-[clamp(0.375rem,1.4cqh,0.75rem)] bg-slate-900/80 backdrop-blur-md border-b border-slate-800/80 flex items-center justify-between gap-2 z-30 shrink-0">
+    <header className="px-[max(clamp(0.75rem,4cqw,1rem),calc((100%_-_48rem)/2))] py-[clamp(0.375rem,1.4cqh,0.75rem)] bg-slate-900/80 backdrop-blur-md border-b border-slate-800/80 flex items-center justify-between gap-2 z-30 shrink-0">
       <div className="flex shrink-0 items-center gap-2">
         <span className="text-[clamp(1.05rem,3cqh,1.25rem)] font-black bg-gradient-to-r from-amber-400 via-pink-500 to-indigo-400 bg-clip-text text-transparent">
           {title}

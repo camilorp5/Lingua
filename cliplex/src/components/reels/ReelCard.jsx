@@ -16,6 +16,20 @@ function getHeightFitScale(width, height) {
   return Math.round(Math.min(MAX_HEIGHT_FIT_SCALE, Math.max(1, coverScale)) * 100) / 100;
 }
 
+// Encuadre "Ancho": el mayor tamaño 16:9 que cabe completo (sin recortes) dentro del reel.
+function getWidthFitSize(width, height) {
+  if (!width || !height) return null;
+  const fittedWidth = Math.min(width, (height * 16) / 9);
+  return { width: Math.round(fittedWidth), height: Math.round((fittedWidth * 9) / 16) };
+}
+
+// En computador (puntero fino con hover) los videos se ven en horizontal por defecto;
+// en celular y tablet, en vertical. El usuario puede cambiarlo con el selector Alto/Ancho.
+function getDefaultFitMode() {
+  if (typeof window === 'undefined' || !window.matchMedia) return 'height';
+  return window.matchMedia('(hover: hover) and (pointer: fine)').matches ? 'width' : 'height';
+}
+
 function findActiveLineIndex(lines, currentTime) {
   let activeIndex = -1;
   for (let index = 0; index < lines.length; index += 1) {
@@ -51,17 +65,21 @@ export default function ReelCard({
   const [playerReadyVersion, setPlayerReadyVersion] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
   // 'height' = llena el alto y recorta horizontales | 'width' = ajusta al ancho sin recortar
-  const [fitMode, setFitMode] = useState('height');
-  const [heightFitScale, setHeightFitScale] = useState(MAX_HEIGHT_FIT_SCALE);
+  const [fitMode, setFitMode] = useState(getDefaultFitMode);
+  const [cardSize, setCardSize] = useState({ width: 0, height: 0 });
+  const heightFitScale = getHeightFitScale(cardSize.width, cardSize.height);
+  const widthFitSize = getWidthFitSize(cardSize.width, cardSize.height);
 
   // Recalcula el encuadre cuando cambia el tamaño del reel (ventana, rotación, marco).
   useEffect(() => {
     const card = cardRef.current;
     if (!card || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
-      const nextScale = getHeightFitScale(width, height);
-      setHeightFitScale((current) => (current === nextScale ? current : nextScale));
+      const width = Math.round(entry.contentRect.width);
+      const height = Math.round(entry.contentRect.height);
+      setCardSize((current) => (
+        current.width === width && current.height === height ? current : { width, height }
+      ));
     });
     observer.observe(card);
     return () => observer.disconnect();
@@ -253,7 +271,10 @@ export default function ReelCard({
   const frameClass =
     fitMode === 'height'
       ? 'absolute inset-0 pointer-events-none origin-center transition-transform duration-300'
-      : 'w-full aspect-video pointer-events-none transition-all duration-300';
+      : `${widthFitSize ? 'shrink-0' : 'w-full aspect-video'} pointer-events-none transition-all duration-300`;
+  const frameStyle = fitMode === 'height'
+    ? { transform: `scale(${heightFitScale})` }
+    : widthFitSize || undefined;
 
   return (
     <div
@@ -265,7 +286,7 @@ export default function ReelCard({
         shouldMountPlayer ? (
           <div
             className={frameClass}
-            style={fitMode === 'height' ? { transform: `scale(${heightFitScale})` } : undefined}
+            style={frameStyle}
           >
             <YouTube
               key={`${clip.id || clip.videoId}-${fitMode}`}
@@ -295,7 +316,7 @@ export default function ReelCard({
             className={
               fitMode === 'height'
                 ? 'w-full h-full object-cover scale-110 opacity-80'
-                : 'w-full aspect-video object-contain opacity-80'
+                : 'w-full h-full object-contain opacity-80'
             }
           />
         )

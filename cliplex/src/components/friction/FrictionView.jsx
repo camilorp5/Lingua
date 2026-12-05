@@ -21,7 +21,7 @@ export default function FrictionView({
   if (!word) return null;
 
   return (
-    <div className="w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
+    <div className="app-view w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
       <header className="bg-gradient-to-r from-amber-500/10 via-purple-500/10 to-indigo-500/10 border border-amber-500/20 rounded-2xl p-4">
         <span className="text-[10px] font-bold tracking-widest text-amber-400 uppercase bg-amber-950 px-2.5 py-0.5 rounded-full border border-amber-500/30">
           {translations.step2Tag}

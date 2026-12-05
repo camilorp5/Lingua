@@ -81,7 +81,7 @@ export default function SrsView({ words, languageName, uiLang, translations, onS
   }
 
   return (
-    <div className="srs-view w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
+    <div className="srs-view app-view w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
       <header className="srs-header bg-slate-900 border border-slate-800 rounded-2xl p-4 text-center">
         <h2 className="text-lg font-black text-white">{translations.srsTitle}</h2>
         <p className="text-xs text-slate-400 mt-1">

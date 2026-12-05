@@ -29,7 +29,7 @@ export default function WordModal({ selection, uiLang, translations, fallbackMea
         role="dialog"
         aria-modal="true"
         aria-labelledby="word-modal-title"
-        className="w-full max-h-[85%] overflow-y-auto bg-slate-900 border-t border-slate-800 rounded-t-3xl p-5 flex flex-col gap-4"
+        className="w-full max-w-2xl mx-auto max-h-[85%] overflow-y-auto bg-slate-900 border-t border-slate-800 rounded-t-3xl p-5 flex flex-col gap-4"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex justify-between items-center">

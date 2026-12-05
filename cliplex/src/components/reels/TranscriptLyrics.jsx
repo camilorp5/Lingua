@@ -73,7 +73,7 @@ export default function TranscriptLyrics({
   return (
     <div
       data-no-playback-toggle
-      className="absolute bottom-3 left-3 right-3 z-20 rounded-2xl border border-slate-800 bg-slate-950/85 backdrop-blur-md"
+      className="absolute bottom-3 left-3 right-3 z-20 mx-auto max-w-2xl rounded-2xl border border-slate-800 bg-slate-950/85 backdrop-blur-md"
     >
       <div
         ref={containerRef}

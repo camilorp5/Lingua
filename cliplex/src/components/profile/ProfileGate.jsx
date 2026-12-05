@@ -16,7 +16,7 @@ export default function ProfileGate({ profiles, lastProfileId, onSelectProfile, 
     // Contenedor con scroll + hijo min-h-full centrado: centra si cabe y, si no, permite
     // desplazarse hasta arriba (justify-center directo en un contenedor con scroll lo recortaría).
     <div className="w-full h-full overflow-y-auto bg-slate-950">
-      <div className="min-h-full p-5 flex flex-col justify-center gap-5">
+      <div className="app-view min-h-full p-5 flex flex-col justify-center gap-5">
         <header className="text-center">
           <span className="text-4xl">👋</span>
           <h1 className="text-2xl font-black text-white mt-3">¿Quién está aprendiendo?</h1>

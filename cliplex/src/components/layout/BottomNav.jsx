@@ -9,7 +9,7 @@ const TABS = [
 
 export default function BottomNav({ activeTab, onSelectTab, translations }) {
   return (
-    <nav aria-label="Main navigation" className="px-1 py-[clamp(0.25rem,1cqh,0.5rem)] bg-slate-950 border-t border-slate-900 grid grid-cols-6 items-center z-30 shrink-0">
+    <nav aria-label="Main navigation" className="px-[max(0.25rem,calc((100%_-_48rem)/2))] py-[clamp(0.25rem,1cqh,0.5rem)] bg-slate-950 border-t border-slate-900 grid grid-cols-6 items-center z-30 shrink-0">
       {TABS.map((tab) => (
         <button
           key={tab.id}

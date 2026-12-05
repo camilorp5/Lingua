@@ -27,7 +27,7 @@ export default function ProfileView({
   }
 
   return (
-    <div className="w-full h-full p-4 overflow-y-auto flex flex-col gap-5 bg-slate-950">
+    <div className="app-view w-full h-full p-4 overflow-y-auto flex flex-col gap-5 bg-slate-950">
       <header className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
         <span className="text-2xl">👤</span>
         <h1 className="text-xl font-black text-white mt-2">Perfil y ajustes</h1>

@@ -1,6 +1,6 @@
 export default function ImportView({ translations, importUrl, onUrlChange, onImport, isLoading, lesson, error }) {
   return (
-    <div className="w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
+    <div className="app-view w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
       <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
         <h2 className="text-lg font-black text-white">{translations.importTitle}</h2>
         <p className="text-xs text-slate-400 mt-1">{translations.importDesc}</p>
