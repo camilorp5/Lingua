@@ -32,7 +32,103 @@ function normalizeClip(clip) {
   return { ...clip, targetSentence, lines, keywordForms };
 }
 
-export async function fetchWordClips({
+// --- Caché de clips por palabra durante la sesión ---
+// Memoria (instantánea) + sessionStorage (sobrevive a recargar la pestaña). Las peticiones
+// simultáneas de la misma palabra comparten una sola llamada al servidor.
+const SESSION_CACHE_PREFIX = 'clipLex_clips:';
+const SESSION_CACHE_TTL_MS = 30 * 60 * 1000;
+const memoryClipCache = new Map();
+const inFlightClipRequests = new Map();
+
+function getClipCacheKey({ word, targetLang, profileId }) {
+  return `${profileId || '-'}:${targetLang}:${word.trim().toLocaleLowerCase()}`;
+}
+
+function readCachedClips(key) {
+  const memory = memoryClipCache.get(key);
+  if (memory && Date.now() - memory.savedAt < SESSION_CACHE_TTL_MS) return memory.clips;
+  memoryClipCache.delete(key);
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(SESSION_CACHE_PREFIX + key) || 'null');
+    if (saved && Array.isArray(saved.clips) && Date.now() - saved.savedAt < SESSION_CACHE_TTL_MS) {
+      memoryClipCache.set(key, saved);
+      return saved.clips;
+    }
+    sessionStorage.removeItem(SESSION_CACHE_PREFIX + key);
+  } catch {
+    // sessionStorage no disponible o con datos corruptos: se ignora.
+  }
+  return null;
+}
+
+function writeCachedClips(key, clips) {
+  const entry = { savedAt: Date.now(), clips };
+  memoryClipCache.set(key, entry);
+  try {
+    sessionStorage.setItem(SESSION_CACHE_PREFIX + key, JSON.stringify(entry));
+  } catch {
+    // Cuota llena: basta con la caché en memoria.
+  }
+}
+
+/** Quita un video de todas las palabras cacheadas en la sesión (al eliminarlo en la app). */
+export function forgetCachedVideo(videoId) {
+  const update = (key, entry) => {
+    const clips = entry.clips.filter((clip) => clip.videoId !== videoId);
+    if (clips.length !== entry.clips.length) writeCachedClips(key, clips);
+  };
+  memoryClipCache.forEach((entry, key) => update(key, entry));
+  try {
+    for (let index = 0; index < sessionStorage.length; index += 1) {
+      const storageKey = sessionStorage.key(index);
+      if (!storageKey?.startsWith(SESSION_CACHE_PREFIX)) continue;
+      const key = storageKey.slice(SESSION_CACHE_PREFIX.length);
+      if (memoryClipCache.has(key)) continue;
+      const entry = JSON.parse(sessionStorage.getItem(storageKey) || 'null');
+      if (Array.isArray(entry?.clips)) update(key, entry);
+    }
+  } catch {
+    // Ignora errores de sessionStorage.
+  }
+}
+
+// Espera una promesa compartida, pero rechaza con AbortError si este llamador cancela.
+function withAbortSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
+/**
+ * Clips de una palabra. Usa la caché de la sesión si la palabra ya se consultó; si no,
+ * llama al servidor una sola vez aunque varios componentes la pidan a la vez.
+ */
+export function fetchWordClips({ word, targetLang, uiLang, profileId, signal }) {
+  const key = getClipCacheKey({ word, targetLang, profileId });
+  const cached = readCachedClips(key);
+  if (cached) {
+    if (isDev) console.info(`[Lingua:API] Clips de "${word}" desde la caché de sesión (${cached.length}).`);
+    return withAbortSignal(Promise.resolve(cached), signal);
+  }
+
+  let request = inFlightClipRequests.get(key);
+  if (!request) {
+    request = requestWordClips({ word, targetLang, uiLang, profileId })
+      .then((clips) => {
+        writeCachedClips(key, clips);
+        return clips;
+      })
+      .finally(() => inFlightClipRequests.delete(key));
+    inFlightClipRequests.set(key, request);
+  }
+  return withAbortSignal(request, signal);
+}
+
+async function requestWordClips({
   word,
   targetLang,
   uiLang,
@@ -79,7 +175,7 @@ export async function fetchWordClips({
     return clips;
   } catch (err) {
     if (err.name !== 'AbortError') {
-      console.error('[Lingua:API] Falló fetchWordClips:', err.message);
+      console.error('[Lingua:API] Falló la búsqueda de clips:', err.message);
     }
     throw err;
   }
@@ -88,6 +184,7 @@ export async function fetchWordClips({
 export const getClips = fetchWordClips;
 
 export async function blockClip({ profileId, word, targetLang, videoId }) {
+  forgetCachedVideo(videoId);
   const res = await fetch(`${API_BASE_URL}/api/clips/block`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

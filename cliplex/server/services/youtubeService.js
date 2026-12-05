@@ -21,6 +21,7 @@ import { getQdrantConfig, getVideoPointId as getTranscriptPointId, qdrantRequest
 import { getBannedVideoIds, withoutBannedClips } from './bannedVideos.js';
 import { getChannelLibrary } from './channelLibrary.js';
 import { getBlockedChannels, isChannelBlocked, withoutBlockedChannelClips } from './blockedChannels.js';
+import { clipsOverlap } from './clipTopUp.js';
 
 const execFile = promisify(execFileCallback);
 const TRANSCRIPT_TIMEOUT_MS = 60_000;
@@ -1173,4 +1174,64 @@ async function findClipsExcludingBanned(word, lang) {
     }
     throw error;
   }
+}
+/**
+ * Busca los clips que le faltan a una palabra para llegar a `limit`, sin repetir ni solapar
+ * `existingClips` (`npm run top-up-clips`). Orden: 1) canales preferidos cacheados
+ * (como mucho MAX_CLIPS_PER_CHANNEL_VIDEO por video, contando los que ya tiene),
+ * 2) transcripciones guardadas en Qdrant y 3) búsqueda en YouTube (cuota de la Data API).
+ * Nunca devuelve videos prohibidos ni de canales vetados.
+ *
+ * Devuelve { kept, added, sources, errors }: `kept` son los clips existentes válidos y
+ * `added` los nuevos, en orden de prioridad.
+ */
+export async function findAdditionalClipsForWord(word, lang, existingClips = [], { limit = CLIP_RESULT_LIMIT, youtube = true } = {}) {
+  const [bannedVideoIds, blockedChannels] = await Promise.all([getBannedVideoIds(), getBlockedChannels()]);
+  const isExcluded = (clip) => bannedVideoIds.has(clip.videoId) || isChannelBlocked(clip, blockedChannels);
+  const kept = existingClips.filter((clip) => clip?.videoId && !isExcluded(clip));
+  const taken = [...kept];
+  const added = [];
+  const sources = { channels: 0, qdrant: 0, youtube: 0 };
+  const errors = [];
+  if (taken.length >= limit) return { kept, added, sources, errors };
+
+  const accept = (clips, source, { maxPerVideo = Infinity } = {}) => {
+    for (const clip of clips) {
+      if (taken.length >= limit) return;
+      if (isExcluded(clip) || taken.some((other) => clipsOverlap(other, clip))) continue;
+      if (taken.filter((other) => other.videoId === clip.videoId).length >= maxPerVideo) continue;
+      taken.push(clip);
+      added.push(clip);
+      sources[source] += 1;
+    }
+  };
+
+  const { variants } = await getWordVariants(word, lang);
+  const matcher = createWordMatcher(word, variants);
+  const bannedIds = {
+    has: (videoId) => bannedVideoIds.has(videoId),
+    blocksChannel: (item) => isChannelBlocked(item, blockedChannels)
+  };
+
+  // 1. Canales preferidos cacheados.
+  try {
+    accept(await findChannelClipsForWord(word, lang, matcher, bannedIds), 'channels', { maxPerVideo: MAX_CLIPS_PER_CHANNEL_VIDEO });
+  } catch (error) {
+    errors.push(`canales preferidos: ${error.message}`);
+  }
+  if (taken.length >= limit) return { kept, added, sources, errors };
+
+  // 2 y 3. Búsqueda normal: un clip por video, así que se saltan los videos que ya tiene.
+  const takenVideoIds = () => new Set(taken.map((clip) => clip.videoId));
+  const withoutTaken = (ids) => ({ ...bannedIds, has: (videoId) => bannedIds.has(videoId) || ids.has(videoId) });
+
+  accept(await getCachedFallback(word, lang, matcher, withoutTaken(takenVideoIds())), 'qdrant');
+  if (taken.length >= limit || !youtube) return { kept, added, sources, errors };
+
+  try {
+    accept(await findLiveClipsForWord(word, lang, matcher, withoutTaken(takenVideoIds())), 'youtube');
+  } catch (error) {
+    errors.push(`YouTube: ${error.message}`);
+  }
+  return { kept, added, sources, errors };
 }

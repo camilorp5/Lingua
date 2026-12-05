@@ -21,6 +21,13 @@ import { blockClip, evaluateSentence, fetchWordClips, importVideo } from './serv
 import { playLocalPronunciation, preloadPronunciations, stopPronunciation } from './services/pronunciationAudio.js';
 
 const EMPTY_VAULT = [];
+// Feed de la bóveda: al empezar se cargan estas palabras (una tras otra, la primera se ve en
+// cuanto llega); el resto se pide de una en una conforme el usuario se acerca al final.
+const FEED_INITIAL_WORDS = 2;
+
+function getClipKey(clip) {
+  return `${clip.videoId}:${clip.startSec || 0}`;
+}
 const PRACTICE_EXAMPLES = {
   en: (word) => `I heard “${word}” in a conversation today.`,
   es: (word) => `Hoy escuché “${word}” en una conversación.`,
@@ -63,7 +70,9 @@ export default function App() {
   const [isSearchingVault, setIsSearchingVault] = useState(false);
   const [vaultSearchError, setVaultSearchError] = useState('');
   const autoSearchedVaultWords = useRef(new Set());
-  const activeVaultSearchCount = useRef(0);
+  // Palabras pendientes del feed mezclado. `generation` cambia al reiniciar el feed (perfil,
+  // idioma), para descartar respuestas que lleguen tarde.
+  const feedQueueRef = useRef({ generation: 0, language: null, words: [], failed: [], loading: false });
   const activeFeedIndexRef = useRef(0);
   const [activeTab, setActiveTab] = useState('immersion');
   const [activeWordIndex, setActiveWordIndex] = useState(0);
@@ -295,73 +304,95 @@ export default function App() {
     }
   }
 
-  const searchAndMixVaultClips = useCallback(async (language, selectedWords, { activateFeed = true } = {}) => {
-    const words = [...new Set(selectedWords.filter((word) => typeof word === 'string' && word.trim()))];
+  // Vacía el feed mezclado y su cola de palabras pendientes.
+  const resetMixedFeed = useCallback(() => {
+    const queue = feedQueueRef.current;
+    feedQueueRef.current = { generation: queue.generation + 1, language: null, words: [], failed: [], loading: false };
+    // Al volver a este perfil o idioma, las palabras de la bóveda se encolan de nuevo
+    // (salen de la caché de sesión, sin volver a pedirlas al servidor).
+    autoSearchedVaultWords.current.clear();
+    setMixedClips([]);
+    setIsSearchingVault(false);
+    setVaultSearchError('');
+  }, []);
+
+  // Pide los clips de una palabra (caché de sesión si ya se consultó) y los mezcla en la parte
+  // del feed que el usuario aún no ha visto. Devuelve cuántos clips válidos tiene la palabra.
+  const loadWordIntoFeed = useCallback(async (language, word, generation) => {
+    const clips = await fetchWordClips({ word, targetLang: language, uiLang, profileId: activeProfileId });
+    if (feedQueueRef.current.generation !== generation) return 0;
+    const vocabulary = vaults[language] || [];
+    const wordEntry = vocabulary.find((item) => item.word.toLowerCase() === word.toLowerCase());
+    const wordClips = clips
+      .filter((clip) => !isVideoBlocked(clip.videoId, word, language))
+      .map((clip) => ({ ...clip, keyword: word, feedLang: language, vocabularyWord: wordEntry }));
+
+    setMixedClips((current) => {
+      const prefixEnd = Math.min(activeFeedIndexRef.current + 1, current.length);
+      const visibleClips = current.slice(0, prefixEnd);
+      const seen = new Set(current.map(getClipKey));
+      const newClips = wordClips.filter((clip) => !seen.has(getClipKey(clip)));
+      if (!newClips.length) return current;
+      // Se baraja solo lo que está por delante, para mezclar palabras sin mover lo ya visto.
+      return [...visibleClips, ...shuffleClips([...current.slice(prefixEnd), ...newClips])];
+    });
+    return wordClips.length;
+  }, [activeProfileId, isVideoBlocked, uiLang, vaults]);
+
+  // Carga las siguientes `count` palabras de la cola, de una en una (nunca varias en paralelo).
+  const loadMoreFeedWords = useCallback(async (count = 1) => {
+    const queue = feedQueueRef.current;
+    if (queue.loading || !queue.words.length) return;
+    queue.loading = true;
+    setIsSearchingVault(true);
+    let loaded = 0;
+    try {
+      while (loaded < count && queue.words.length && feedQueueRef.current === queue) {
+        const word = queue.words.shift();
+        try {
+          if (await loadWordIntoFeed(queue.language, word, queue.generation)) loaded += 1;
+        } catch (error) {
+          if (feedQueueRef.current !== queue) break;
+          console.error(`Could not load clips for "${word}":`, error);
+          queue.failed.push(word);
+          setVaultSearchError(`Sin resultados para: ${queue.failed.join(', ')}.`);
+        }
+      }
+    } finally {
+      queue.loading = false;
+      if (feedQueueRef.current === queue) setIsSearchingVault(false);
+    }
+  }, [loadWordIntoFeed]);
+
+  // Añade palabras al feed: las elegidas en la bóveda van primero; las demás quedan en cola
+  // y se cargan conforme el usuario hace scroll.
+  const searchAndMixVaultClips = useCallback((language, selectedWords, { activateFeed = true } = {}) => {
+    const words = [...new Set(selectedWords
+      .filter((word) => typeof word === 'string' && word.trim())
+      .map((word) => word.trim()))];
     if (!words.length) return;
 
-    activeVaultSearchCount.current += 1;
-    setIsSearchingVault(true);
-    setVaultSearchError('');
-    setMixedClips((current) => (current.length ? current : currentWordClips));
-    setTargetLang(language);
-    if (activateFeed) setActiveTab('immersion');
-    try {
-      const vocabulary = vaults[language] || [];
-      const results = await Promise.allSettled(words.map(async (word) => {
-        const clips = await fetchWordClips({
-          word,
-          targetLang: language,
-          uiLang,
-          profileId: activeProfileId
-        });
-        const wordEntry = vocabulary.find((item) => item.word.toLowerCase() === word.toLowerCase());
-        const shuffledClips = shuffleClips(
-          clips
-            .filter((clip) => !isVideoBlocked(clip.videoId, word, language))
-            .map((clip) => ({ ...clip, keyword: word, feedLang: language, vocabularyWord: wordEntry }))
-        );
-        setMixedClips((current) => {
-          const prefixEnd = Math.min(activeFeedIndexRef.current + 1, current.length);
-          const visibleClips = current.slice(0, prefixEnd);
-          const visibleKeys = new Set(visibleClips.map((clip) => `${clip.videoId}:${clip.startSec || 0}`));
-          const uniqueClips = new Map(
-            current.slice(prefixEnd).map((clip) => [`${clip.videoId}:${clip.startSec || 0}`, clip])
-          );
-          shuffledClips.forEach((clip) => {
-            const key = `${clip.videoId}:${clip.startSec || 0}`;
-            if (!visibleKeys.has(key) && !uniqueClips.has(key)) uniqueClips.set(key, clip);
-          });
-          return [...visibleClips, ...shuffleClips([...uniqueClips.values()])];
-        });
-        return shuffledClips;
-      }));
-      const failedSearches = results.filter((result) => result.status === 'rejected');
-      const uniqueClips = new Map();
-      results
-        .filter((result) => result.status === 'fulfilled')
-        .flatMap((result) => result.value)
-        .forEach((clip) => {
-          const key = `${clip.videoId}:${clip.startSec || 0}`;
-          if (!uniqueClips.has(key)) uniqueClips.set(key, clip);
-        });
-      const availableClips = [...uniqueClips.values()];
-      if (!availableClips.length) {
-        const details = failedSearches.map((result) => result.reason?.message).filter(Boolean);
-        throw new Error(details.join(' ') || 'No se encontraron clips para las palabras seleccionadas.');
-      }
-
-      if (failedSearches.length) {
-        const failedWords = words.filter((_, index) => results[index].status === 'rejected');
-        setVaultSearchError(`Sin resultados para: ${failedWords.join(', ')}. Se mezclaron los clips disponibles.`);
-      }
-    } catch (error) {
-      console.error('Could not search vault vocabulary clips:', error);
-      setVaultSearchError(error.message || 'No se pudieron buscar clips.');
-    } finally {
-      activeVaultSearchCount.current -= 1;
-      setIsSearchingVault(activeVaultSearchCount.current > 0);
+    if (feedQueueRef.current.language !== language) {
+      const queue = feedQueueRef.current;
+      feedQueueRef.current = { generation: queue.generation + 1, language, words: [], failed: [], loading: false };
     }
-  }, [activeProfileId, currentWordClips, isVideoBlocked, uiLang, vaults]);
+    const queue = feedQueueRef.current;
+    const pending = queue.words.filter((word) => !words.includes(word));
+    // Orden aleatorio de palabras: cada sesión empieza con una mezcla distinta.
+    queue.words = activateFeed ? [...shuffleClips(words), ...pending] : [...pending, ...shuffleClips(words)];
+
+    setVaultSearchError('');
+    if (activateFeed) {
+      setMixedClips((current) => (current.length ? current : currentWordClips));
+      setTargetLang(language);
+      setActiveTab('immersion');
+    }
+    loadMoreFeedWords(FEED_INITIAL_WORDS);
+  }, [currentWordClips, loadMoreFeedWords]);
+
+  const handleFeedNearEnd = useCallback(() => {
+    loadMoreFeedWords(1);
+  }, [loadMoreFeedWords]);
 
   useEffect(() => {
     if (!hasChosenProfile) return;
@@ -444,7 +475,7 @@ export default function App() {
     updateProfileSettings(patch);
     if (patch.learningLanguages && !patch.learningLanguages.includes(targetLang)) {
       resetDeck();
-      setMixedClips([]);
+      resetMixedFeed();
       setTargetLang(patch.learningLanguages[0]);
     }
   }
@@ -459,7 +490,7 @@ export default function App() {
       ? targetLang
       : nextProfile.settings.learningLanguages[0];
     resetDeck();
-    setMixedClips([]);
+    resetMixedFeed();
     setTargetLang(nextLanguage);
   }
 
@@ -468,7 +499,7 @@ export default function App() {
     setHasChosenProfile(true);
     setClipRemovalError('');
     resetDeck();
-    setMixedClips([]);
+    resetMixedFeed();
   }
 
   const fallbackMeaning = selectedWordModal
@@ -494,7 +525,7 @@ export default function App() {
               availableLanguages={availableLanguages}
               onTargetLanguageChange={(language) => {
                 resetDeck();
-                setMixedClips([]);
+                resetMixedFeed();
                 setTargetLang(language);
               }}
               onUiLanguageChange={setUiLang}
@@ -511,6 +542,7 @@ export default function App() {
                   clip={currentClip}
                   feedClips={visibleMixedClips.length ? visibleMixedClips : undefined}
                   onActiveIndexChange={reportActiveFeedIndex}
+                  onNearEnd={handleFeedNearEnd}
                   activeProfileId={activeProfileId}
                   isLoading={isSearchingVault || (isLoading && visibleMixedClips.length === 0)}
                   clipIndex={activeClipIndex}

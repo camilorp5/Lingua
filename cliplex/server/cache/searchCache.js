@@ -1,4 +1,9 @@
-import { deleteCachedValues } from './cacheStore.js';
+import { deleteCachedValues, getCachedValue, listCachedKeys, setCachedValue } from './cacheStore.js';
+import { clipsFromSearchEntry, mergeClips, TOP_UP_CLIP_LIMIT } from '../services/clipTopUp.js';
+
+export const SEARCH_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const NOT_FOUND_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+export const SEARCH_CACHE_MAX_ENTRIES = 5000;
 
 // Subir la versión invalida búsquedas guardadas con un formato de clip anterior
 // (v2: `lines` con timestamps; v3: portugués solo de Brasil; v4: variantes flexivas;
@@ -29,4 +34,40 @@ export function purgeSearchCacheForLanguage(targetLang) {
     const lang = /^v\d+$/.test(parts[0]) ? parts[1] : parts[0];
     return lang === targetLang;
   });
+}
+
+// Clips guardados de una palabra (búsqueda actual); [] si no hay búsqueda o fue un 404.
+export async function getCachedSearchClips(targetLang, word) {
+  const entry = await getCachedValue('searches', getSearchCacheKey(targetLang, normalizeSearchWord(word)));
+  return clipsFromSearchEntry(entry);
+}
+
+// Añade clips a la búsqueda guardada de una palabra sin quitar ni reordenar los que ya tiene
+// (salvo los excluidos), hasta `limit`. Devuelve { clips, added }.
+export async function topUpCachedSearch(targetLang, word, additions, { limit = TOP_UP_CLIP_LIMIT, isExcluded } = {}) {
+  const cacheKey = getSearchCacheKey(targetLang, normalizeSearchWord(word));
+  const existing = clipsFromSearchEntry(await getCachedValue('searches', cacheKey));
+  const result = mergeClips(existing, additions, { limit, isExcluded });
+  const removed = existing.length + result.added.length - result.clips.length;
+  if (result.added.length || removed) {
+    await setCachedValue(
+      'searches',
+      cacheKey,
+      { status: 200, body: result.clips },
+      { ttlMs: SEARCH_CACHE_TTL_MS, maxEntries: SEARCH_CACHE_MAX_ENTRIES }
+    );
+  }
+  return result;
+}
+
+// Palabras con una búsqueda guardada en la versión actual: [{ word, lang }].
+export async function listSearchCacheWords() {
+  const prefix = `${SEARCH_CACHE_VERSION}:`;
+  return (await listCachedKeys('searches'))
+    .filter((key) => key.startsWith(prefix))
+    .map((key) => {
+      const rest = key.slice(prefix.length);
+      const separator = rest.indexOf(':');
+      return { lang: rest.slice(0, separator), word: rest.slice(separator + 1) };
+    });
 }

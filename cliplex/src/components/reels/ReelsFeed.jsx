@@ -1,6 +1,14 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import ReelCard from './ReelCard';
 
+// Solo hay un reproductor de YouTube a la vez: el de la tarjeta activa, y únicamente cuando
+// el scroll se detiene en ella (al pasar rápido por varias no se crea ningún iframe).
+const PLAYER_MOUNT_DELAY_MS = 200;
+// Tarjetas completas (miniatura, letra) alrededor de la activa; el resto son huecos vacíos.
+const RENDER_WINDOW = 2;
+// Cuando quedan estos clips o menos por delante, se piden más palabras.
+const NEAR_END_THRESHOLD = 3;
+
 export default function ReelsFeed({
   word,
   clip,
@@ -16,9 +24,11 @@ export default function ReelsFeed({
   onToggleTranslation,
   onSelectWord,
   onActiveIndexChange,
+  onNearEnd,
   onRemoveClip,
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
+  const [playerIndex, setPlayerIndex] = useState(0);
   const containerRef = useRef(null);
   const wordClips = word?.clips;
 
@@ -38,6 +48,17 @@ export default function ReelsFeed({
   useEffect(() => {
     if (containerRef.current) containerRef.current.scrollTop = 0;
   }, [word?.word, activeProfileId]);
+
+  // Carga diferida estricta: el reproductor se monta cuando la tarjeta lleva un momento activa.
+  useEffect(() => {
+    const timer = setTimeout(() => setPlayerIndex(activeIndex), PLAYER_MOUNT_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [activeIndex]);
+
+  // Más clips conforme el usuario se acerca al final del feed.
+  useEffect(() => {
+    if (clips.length && clips.length - activeIndex - 1 <= NEAR_END_THRESHOLD) onNearEnd?.();
+  }, [activeIndex, clips.length, onNearEnd]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -90,11 +111,12 @@ export default function ReelsFeed({
           data-index={index}
           className="w-full h-full snap-start shrink-0 relative"
         >
+          {Math.abs(index - activeIndex) <= RENDER_WINDOW && (
           <ReelCard
             clip={item}
             keyword={item.keyword || keyword}
             isActive={index === activeIndex}
-            shouldMountPlayer={Math.abs(index - activeIndex) <= 1}
+            shouldMountPlayer={index === activeIndex && index === playerIndex}
             uiLang={uiLang}
             hideTranslation={hideTranslation}
             isSaved={isSaved}
@@ -107,6 +129,7 @@ export default function ReelsFeed({
               onSelectWord?.({ word: cleanWord, sentenceContext })
             }
           />
+          )}
         </div>
       ))}
     </div>

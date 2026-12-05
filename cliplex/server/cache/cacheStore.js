@@ -114,3 +114,13 @@ export async function deleteCachedValues(namespace, predicate) {
   if (keys.length) await persistCache();
   return keys.length;
 }
+
+// Claves vigentes de un namespace (sin el prefijo del namespace).
+export async function listCachedKeys(namespace) {
+  await initializeCacheStore();
+  const prefix = `${namespace}:`;
+  const now = Date.now();
+  return Object.entries(cacheData.entries)
+    .filter(([cacheKey, entry]) => cacheKey.startsWith(prefix) && entry.expiresAt > now)
+    .map(([cacheKey]) => cacheKey.slice(prefix.length));
+}

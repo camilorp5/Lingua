@@ -30,3 +30,32 @@ export async function purgeRemoteServers(word, lang) {
     }
   }
 }
+
+/** Servidores de CLIPLEX_ADMIN_URLS (sin barra final); [] si falta la variable o ADMIN_TOKEN. */
+export function getAdminServers() {
+  const urls = (process.env.CLIPLEX_ADMIN_URLS || '')
+    .split(',')
+    .map((url) => url.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  if (urls.length && !process.env.ADMIN_TOKEN) {
+    console.warn('  ! CLIPLEX_ADMIN_URLS está definido pero falta ADMIN_TOKEN; se ignoran los servidores.');
+    return [];
+  }
+  return urls;
+}
+
+/** POST autenticado a un endpoint admin de un servidor. Lanza un error si no responde 2xx. */
+export async function adminRequest(url, path, body) {
+  const response = await fetch(`${url}${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${process.env.ADMIN_TOKEN}`
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000)
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
+  return data;
+}

@@ -1,6 +1,34 @@
 # ClipLex
 
-ClipLex is a React/Vite language-learning app with a small Express API for YouTube clips, transcripts, Groq-powered language helpers, and dictionary lookups.
+ClipLex is a React/Vite language-learning app with a small Express API. The API serves YouTube clips and transcripts, Groq-powered language helpers and dictionary lookups.
+
+Supported languages: `en`, `es`, `pt` (Brazilian Portuguese; `pt-BR` is accepted, `pt-PT` is not), `it`, `de`.
+
+## Quick reference
+
+All commands run from the `cliplex/` folder. Arguments for scripts go after `--`.
+
+| I want to… | Command |
+| --- | --- |
+| Start the app locally | `npm run dev:server` and, in another terminal, `npm run dev` |
+| Add (preload) new words | `npm run warm-cache -- --lang pt saudade "bom dia"` |
+| Re-download a word from scratch | `npm run warm-cache -- --lang pt --refresh saudade` |
+| Preview what a refresh would delete | `npm run warm-cache -- --lang pt --refresh --dry-run saudade` |
+| Fill every word up to 10 clips, keeping the current ones | `npm run top-up-clips -- --all` |
+| Fill some words up to 10 clips | `npm run top-up-clips -- --lang pt saudade chapéu` |
+| Refresh the videos of every word, without banned ones | `npm run refresh-videos` |
+| Refresh only some words | `npm run refresh-videos -- --lang pt saudade chapéu` |
+| Ban videos by ID | `npm run refresh-videos -- --ban VIDEOID1,VIDEOID2` |
+| Import deletions exported from the browser | `npm run refresh-videos -- --import deleted.json` |
+| Cache videos from the preferred channels | `npm run cache-channels` |
+| Pick new random videos from the preferred channels | `npm run cache-channels -- --refresh` |
+| Remove videos of channels deleted from the config | `npm run cache-channels -- --prune` |
+| Clear the whole local server cache | Stop the server, then `rm server/cache/clip-cache.json` |
+| Run the tests | `npm test` |
+| Lint | `npm run lint` |
+| Build the frontend | `npm run build` (preview it with `npm run preview`) |
+
+Every script that changes data accepts `--dry-run`, which only prints what would happen. Run `warm-cache`, `refresh-videos`, `top-up-clips` and `cache-channels` from your own network (residential IP), with the production Qdrant variables in `.env`. See [Caches](#caches) for what each one clears.
 
 ## Structure
 
@@ -8,13 +36,17 @@ ClipLex is a React/Vite language-learning app with a small Express API for YouTu
 cliplex/
 ├── .env.example
 ├── server/
-│   ├── index.js
-│   ├── audio/pronunciations/   # en/ es/ pt/ it/ de/ → <palabra>.mp3
-│   ├── services/
-│   │   ├── groqService.js
-│   │   └── youtubeService.js
-│   └── cache/
-│       └── clipsCache.json
+│   ├── index.js                  # Express API
+│   ├── config/
+│   │   ├── preferredChannels.js  # preferred YouTube channels per language
+│   │   └── blockedChannels.js    # YouTube channels that are never shown
+│   ├── scripts/                  # warmCache, refreshVideos, cacheChannels
+│   ├── services/                 # YouTube, Qdrant, Groq, banned videos, channels…
+│   ├── cache/
+│   │   └── clip-cache.json       # local cache (created at runtime, not in git)
+│   ├── audio/pronunciations/     # en/ es/ pt/ it/ de/ → <word>.mp3
+│   └── tests/
+├── shared/                       # code used by both server and frontend
 └── src/
     ├── App.jsx
     ├── config/
@@ -25,62 +57,193 @@ cliplex/
 
 ## Setup
 
-Install dependencies and copy `.env.example` to `.env`. Set `YOUTUBE_API_KEY`, `QDRANT_URL`, and `GROQ_API_KEY` on the server (optionally `GROQ_MODEL`, default `llama-3.3-70b-versatile`). Groq is used to find inflected forms of searched words; without a key, searches match the exact word only. The server also requires the `yt-dlp` CLI and Node.js for YouTube subtitle extraction. Set `QDRANT_API_KEY` when required by your Qdrant instance, and optionally change `QDRANT_COLLECTION`; do not expose these credentials through `VITE_*` variables.
+1. Install Node.js 22 or newer and the [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) CLI (used to download subtitles).
+2. Install dependencies and create your `.env`:
+
+   ```sh
+   npm install
+   cp .env.example .env
+   ```
+
+3. Fill in `.env`. Every variable is described in `.env.example`:
+   - `YOUTUBE_API_KEY`: YouTube Data API (search).
+   - `QDRANT_URL`, `QDRANT_API_KEY` and optionally `QDRANT_COLLECTION` (default `youtube-transcripts`): where transcripts are stored.
+   - `GROQ_API_KEY` and optionally `GROQ_MODEL` (default `llama-3.3-70b-versatile`). Groq finds inflected forms of searched words and writes flashcard content. Without a key, searches match the exact word only and flashcards stay empty.
+   - `ADMIN_TOKEN` and `CLIPLEX_ADMIN_URLS`: let the scripts clear the search cache of running servers (see [Caches](#caches)).
+4. Start the API and the frontend in two terminals:
+
+   ```sh
+   npm run dev:server   # API on http://localhost:3001, restarts on file changes
+   npm run dev          # Vite frontend; proxies /api to localhost:3001
+   ```
+
+Set `VITE_API_BASE_URL` when the API is hosted at a different origin. Never put credentials in a `VITE_*` variable: they end up in the browser bundle.
+
+Requests to external services that fail show an error in the corresponding view; the app never returns made-up results.
+
+## Adding new words
+
+There are three ways, depending on what you need.
+
+**From the app.** Search for the word and add it to your vault. The API searches YouTube, downloads the transcripts, stores them in Qdrant and caches the search. The vault lives in the browser (`localStorage`), per profile.
+
+**Preload clips with `warm-cache`.** Use this to prepare words before using them, or when the API runs on Render (Render cannot download transcripts without a proxy, see [Render deployment](#render-deployment)):
 
 ```sh
-npm install
-npm run dev:server
+npm run warm-cache -- --lang en wardrobe overwhelmed "look forward to"
 ```
 
-In another terminal, run `npm run dev`. The Vite development server proxies `/api` requests to `http://localhost:3001`. Set `VITE_API_BASE_URL` when the API is hosted at a different origin.
+Put multi-word expressions in quotes. The default language is `en`. For each word the script prints how many clips are now in Qdrant and which inflected forms Groq found. Render then serves those clips from Qdrant.
 
-Without configured API keys, curated local clips remain available. Requests to external services show an error in the corresponding view rather than returning fabricated results.
+**Pronunciation audio.** To give a word a recorded pronunciation, add a file to `server/audio/pronunciations/<lang>/`, named after the word: `pt/saudade.mp3`, `pt/bom dia.mp3`. See [Pronunciation audio](#pronunciation-audio).
 
-## Preferred channels
+## Updating words and videos
 
-`server/config/preferredChannels.js` maps each language to a list of YouTube channel handles, for example `pt: ['@portadosfundos']`. `npm run cache-channels` randomly picks 10 videos longer than 10 minutes from each channel (with subtitles in that language and not banned). It stores their transcripts in Qdrant, in the `<QDRANT_COLLECTION>-channels` collection (or `QDRANT_CHANNELS_COLLECTION`).
+| Situation | Command |
+| --- | --- |
+| Words have fewer than 10 clips and you want to keep the ones they have | `npm run top-up-clips -- --all` |
+| One word has bad or wrong clips | `npm run warm-cache -- --lang pt --refresh saudade` |
+| You deleted videos in the app and want replacements | `npm run refresh-videos` |
+| You changed `preferredChannels.js` | `npm run cache-channels` (add `--prune` if you removed channels) |
+| You changed `blockedChannels.js` | Restart the server (or redeploy) |
 
-When searching a word, the API first looks for it in those videos, with up to 2 clips per video and no repeated sentences. If the word does not appear there, the normal search runs unchanged.
+### Fill words up to 10 clips: `top-up-clips`
+
+Unlike the other scripts, this one **does not clear the search cache**. It keeps every saved clip, in its current order, and only adds the missing ones until the word has 10:
+
+1. Clips from the cached videos of the [preferred channels](#preferred-channels) (at most 2 per video, counting the ones already saved).
+2. Clips from transcripts already stored in Qdrant.
+3. A normal YouTube search, only if there are still fewer than 10. This spends YouTube Data API quota.
+
+New clips never repeat or overlap a saved one, and banned videos and blocked channels are never added (saved clips from them are dropped, since the app never shows them anyway).
 
 ```sh
-npm run cache-channels -- --dry-run   # preview the random picks
-npm run cache-channels                # fill channels that have fewer than 10 videos
-npm run cache-channels -- --refresh   # new random selection
-npm run cache-channels -- --prune     # drop videos of channels removed from the config
+npm run top-up-clips -- --lang pt saudade chapéu   # only these words
+npm run top-up-clips -- --all --dry-run            # how many clips each word is missing
+npm run top-up-clips -- --all                      # every saved word (search cache + Qdrant)
+npm run top-up-clips -- --all --lang pt            # every saved word of one language
+npm run top-up-clips -- --all --no-youtube         # only channels and Qdrant: no quota
 ```
 
-Run it from your local network. Afterwards it clears that language's search cache, locally and on `CLIPLEX_ADMIN_URLS`.
+It updates the local cache and the servers in `CLIPLEX_ADMIN_URLS` (via `POST /api/admin/search-clips` and `POST /api/admin/top-up-word`, which need `ADMIN_TOKEN`). If the servers have different clips saved, each one keeps its own and receives new ones until it reaches 10. Words that already have 10 clips are skipped without any search. Servers must be running this version of the API, otherwise they are skipped with a warning.
 
-## Deleted (banned) videos
+### Refresh one word: `warm-cache --refresh`
 
-Deleting a video in the app bans it globally: it is never shown, cached or downloaded again, for any word or profile. The ban list lives in Qdrant (collection `<QDRANT_COLLECTION>-banned`, or `QDRANT_BANNED_COLLECTION`), so it survives Render redeploys. Local servers, Render and the scripts all share it. The browser also sends its locally saved deletions to `POST /api/clips/banned` when a profile is opened, which picks up videos deleted before this feature existed.
+```sh
+npm run warm-cache -- --lang pt --refresh --dry-run saudade   # preview
+npm run warm-cache -- --lang pt --refresh saudade             # delete and download again
+```
 
-To refresh the videos of your current words without the banned ones, run this from your local network with the production Qdrant variables in `.env`:
+`--force` is an alias of `--refresh`. For each word it deletes:
+
+1. In Qdrant, the videos that produce clips for that word (full transcript and intervals). The dry run lists them, and shows which other words also use each video.
+2. Its searches in the local cache (`server/cache/clip-cache.json`).
+3. Its searches on the servers in `CLIPLEX_ADMIN_URLS` (needs `ADMIN_TOKEN`).
+
+Then it searches and downloads again.
+
+### Refresh all videos: `refresh-videos`
 
 ```sh
 npm run refresh-videos -- --dry-run                 # preview: words and ban count
 npm run refresh-videos                              # every word with clips in Qdrant
+npm run refresh-videos -- --lang pt                 # only one language
 npm run refresh-videos -- --lang pt saudade chapéu  # only these words
 npm run refresh-videos -- --import deleted.json     # add deletions exported from the browser
 npm run refresh-videos -- --ban VIDEOID1,VIDEOID2   # ban videos by ID
 ```
 
-For each word, the script clears the search cache (local, and `CLIPLEX_ADMIN_URLS` with `ADMIN_TOKEN`). It then searches again, filling the gaps with new YouTube videos; this spends YouTube Data API quota. To export deletions from the browser, run `copy(localStorage.getItem('clipLex_blocked_videos'))` in the app's console and save the result as a `.json` file.
+The script:
+
+1. Adds the videos given with `--import` or `--ban` to the global ban list.
+2. Deletes every banned video from the Qdrant transcript cache.
+3. For each word, clears its search cache (local and `CLIPLEX_ADMIN_URLS`) and searches again. Gaps are filled with new YouTube videos, which spends YouTube Data API quota.
+
+### Deleted (banned) videos
+
+Deleting a video in the app bans it globally: it is never shown, cached or downloaded again, for any word or profile. The ban list lives in Qdrant (collection `<QDRANT_COLLECTION>-banned`, or `QDRANT_BANNED_COLLECTION`), so it survives Render redeploys and is shared by local servers, Render and the scripts. When a profile is opened, the browser also sends its locally saved deletions to `POST /api/clips/banned`. That picks up videos deleted before this feature existed.
+
+To export deletions from the browser, run this in the app's developer console and save the result as a `.json` file:
+
+```js
+copy(localStorage.getItem('clipLex_blocked_videos'))
+```
+
+### Preferred channels
+
+`server/config/preferredChannels.js` maps each language to YouTube channel handles, for example `pt: ['@portadosfundos']`. `npm run cache-channels` picks 10 random videos longer than 10 minutes from each channel. The videos must have subtitles in that language and must not be banned. Their transcripts go to Qdrant, in the `<QDRANT_COLLECTION>-channels` collection (or `QDRANT_CHANNELS_COLLECTION`).
+
+When searching a word, the API looks in those videos first, with up to 2 clips per video and no repeated sentences. If the word does not appear there, the normal search runs.
+
+```sh
+npm run cache-channels -- --dry-run   # preview the random picks
+npm run cache-channels                # fill channels that have fewer than 10 videos
+npm run cache-channels -- --lang pt   # only one language
+npm run cache-channels -- --refresh   # new random selection (replaces the old one)
+npm run cache-channels -- --prune     # drop videos of channels removed from the config
+```
+
+Afterwards it clears that language's whole search cache, locally and on `CLIPLEX_ADMIN_URLS`. It costs about 12 units of YouTube Data API quota per channel.
+
+### Blocked channels
+
+`server/config/blockedChannels.js` lists channels whose videos are never shown, in any language: not from normal search, the cache or the preferred channels. Each entry is a handle (`'@channelname'`) or, more precisely, a channel ID (`'UCxxxxxxxxxxxxxxxxxxxxxx'`). Changes apply when the server restarts or redeploys. `cache-channels` also skips them.
+
+## Caches
+
+ClipLex stores data in four places. This is what each one holds and how to clear it.
+
+| Where | What | How to clear |
+| --- | --- | --- |
+| **Qdrant** (`QDRANT_COLLECTION`) | Downloaded transcripts, by video ID | Per word: `warm-cache -- --refresh`. Banned videos: `refresh-videos` |
+| **Qdrant** (`…-channels`, `…-banned`) | Preferred-channel videos; global ban list | `cache-channels -- --refresh` / `--prune`. The ban list is never cleared by the scripts |
+| **Local file** `server/cache/clip-cache.json` | Searches (30 days; "not found" 6 hours), word variants and flashcard content (180 days), per-profile blocks, resolved channels | Per word: `warm-cache -- --refresh`. Everything: stop the server and delete the file. `top-up-clips` only adds clips, it never clears |
+| **Browser** `localStorage` | Vault, profiles, settings, deleted videos | Developer tools → Application → Local Storage. Deleting it erases your vault |
+
+### Clear the whole local cache
+
+```sh
+# stop npm run dev:server first, otherwise it writes the file back from memory
+rm server/cache/clip-cache.json
+npm run dev:server
+```
+
+The file is created again empty. Use `CLIP_CACHE_FILE` to store it elsewhere. Clearing it does not delete transcripts in Qdrant, so the next searches are fast and spend little quota.
+
+### Clear the search cache of a deployed server
+
+The scripts do this automatically when `.env` contains:
+
+```sh
+ADMIN_TOKEN=<same value as on Render>
+CLIPLEX_ADMIN_URLS=http://localhost:3001,https://cliplex-api.onrender.com
+```
+
+To do it by hand, call the admin endpoint. Use `"word": "*"` to clear every search of a language:
+
+```sh
+curl -X POST https://cliplex-api.onrender.com/api/admin/purge-word \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"word": "saudade", "targetLang": "pt"}'
+```
+
+The endpoint only exists when the server has `ADMIN_TOKEN` set. Render's filesystem is ephemeral, so a redeploy or restart also empties that server's local cache.
 
 ## Flashcard content
 
-When a word is added to the vault, the app saves it right away. In the background, it asks `GET /api/flashcard-content?word=<word>&lang=<lang>` for a default meaning (max 200 characters) and an example sentence (max 150). Both are generated by Groq in the word's own language, in an everyday tone, and never translated. They become the flashcard's default content; anything the learner edits takes precedence. Words saved earlier are filled in the same way.
+When a word is added to the vault, the app saves it right away. In the background it requests `GET /api/flashcard-content?word=<word>&lang=<lang>`, which returns a default meaning (max 200 characters) and an example sentence (max 150). Groq writes both in the word's own language, in an everyday tone, without translation. They become the flashcard's default content; anything the learner edits takes precedence. Words saved earlier are filled in the same way.
 
-Results are cached in `clip-cache.json` (`flashcards` namespace). When the model says it does not know a word, the endpoint returns 422 and the card stays empty and editable. That answer is cached for 7 days. Without `GROQ_API_KEY` the endpoint returns 503 and cards simply stay editable.
+Results are cached in `clip-cache.json` (`flashcards` namespace). When the model does not know a word, the endpoint returns 422 and the card stays empty and editable; that answer is cached for 7 days. Without `GROQ_API_KEY` the endpoint returns 503 and cards stay editable.
 
 ## Pronunciation audio
 
-Put one recording per word in `server/audio/pronunciations/<lang>/`, named after the word (`pt/saudade.mp3`, `pt/bom dia.mp3`). Supported formats: mp3, m4a, aac, ogg, oga, opus, wav and webm. When the learner taps a word's 🔊 button, the app plays that file. If no file exists, it falls back to the browser's speech synthesis, as before. Full sentences always use speech synthesis. Naming rules are in [`server/audio/pronunciations/README.md`](server/audio/pronunciations/README.md).
+Put one recording per word in `server/audio/pronunciations/<lang>/`, named after the word (`pt/saudade.mp3`, `pt/bom dia.mp3`). Supported formats: mp3, m4a, aac, ogg, oga, opus, wav and webm. When the learner taps a word's 🔊 button, the app plays that file. If there is no file, it uses the browser's speech synthesis. Full sentences always use speech synthesis. Naming rules are in [`server/audio/pronunciations/README.md`](server/audio/pronunciations/README.md).
 
 - `GET /api/pronunciations/:lang` lists the words that have audio.
 - `GET /api/pronunciations/:lang/:word` serves the file, or returns 404.
 
-The files deploy to Render with the repository. Set `PRONUNCIATIONS_DIR` to use another folder with the same per-language layout.
+The files deploy to Render with the repository, so commit them. Set `PRONUNCIATIONS_DIR` to use another folder with the same per-language layout.
 
 ## Render deployment
 
@@ -89,22 +252,24 @@ Render service settings (Web Service, Node):
 - **Root Directory:** `cliplex`
 - **Build Command:** `npm ci && mkdir -p bin && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o bin/yt-dlp && chmod +x bin/yt-dlp`
 - **Start Command:** `npm run start:server`
-- **Environment:** `NODE_ENV=production`, `YOUTUBE_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` (optional), `GROQ_API_KEY` (optional), `GROQ_MODEL` (optional), `YOUTUBE_PROXY_URL` (recommended) and `YT_DLP_COOKIES_FILE` (optional, pointing to a Render Secret File), `PRONUNCIATIONS_DIR` (optional). Render supplies `PORT`.
+- **Environment:** `NODE_ENV=production`, `YOUTUBE_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` (optional), `GROQ_API_KEY` (optional), `GROQ_MODEL` (optional), `ADMIN_TOKEN` (optional, enables remote cache clearing), `YOUTUBE_PROXY_URL` (recommended), `YT_DLP_COOKIES_FILE` (optional, pointing to a Render Secret File), `PRONUNCIATIONS_DIR` (optional). Render supplies `PORT`.
 
-YouTube blocks transcript requests from datacenter IPs such as Render's. The YouTube Data API (search) is not affected; transcript downloads (`youtube-transcript` and `yt-dlp`) are. Set `YOUTUBE_PROXY_URL` to a residential proxy: only transcript requests use it. Transcripts are stored in Qdrant by video ID, so each video is downloaded once.
+YouTube blocks transcript requests from datacenter IPs such as Render's. The YouTube Data API (search) is not affected; transcript downloads (`youtube-transcript` and `yt-dlp`) are. Either set `YOUTUBE_PROXY_URL` to a residential proxy (only transcript requests use it), or fill Qdrant from your own network with `npm run warm-cache`. Transcripts are stored in Qdrant by video ID, so each video is downloaded once.
 
-To fill Qdrant from your own network instead, run `npm run warm-cache -- --lang en word1 word2` locally with the production Qdrant variables in `.env`.
-
-The API stores searches and per-profile blocked videos in `server/cache/clip-cache.json` (override with `CLIP_CACHE_FILE`). Render's filesystem is ephemeral, so this file resets on each deploy or restart; the browser keeps its own copy of blocked videos. For a separately hosted frontend, set `VITE_API_BASE_URL` to the API origin at build time, without a trailing slash. Never expose credentials through a `VITE_*` variable.
+For a separately hosted frontend, set `VITE_API_BASE_URL` to the API origin at build time, without a trailing slash.
 
 ## Scripts
 
-- `npm run dev` — Vite frontend
-- `npm run dev:server` — Express API with file watching
-- `npm run start:server` — Express API
-- `npm run build` — production frontend build
-- `npm run lint` — ESLint
-- `npm run warm-cache -- --lang <code> <words...>` — prefill Qdrant from your local network
-- `npm run refresh-videos` — refresh current words' videos, never bringing back banned ones
-- `npm run cache-channels` — cache random long videos from the preferred channels
-- `npm run warm-cache -- --lang <code> --refresh [--dry-run] <words...>` — delete the cached videos and searches for those words (Qdrant, local cache and the servers in `CLIPLEX_ADMIN_URLS`), then download them again
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Vite frontend with hot reload |
+| `npm run dev:server` | Express API, restarts on file changes |
+| `npm run start:server` | Express API (production) |
+| `npm run build` | Production frontend build in `dist/` |
+| `npm run preview` | Serve the production build locally |
+| `npm run lint` | ESLint |
+| `npm test` | Server tests (`server/tests/*.test.js`) |
+| `npm run warm-cache -- --lang <code> [--refresh] [--dry-run] <words...>` | Preload words into Qdrant; with `--refresh`, delete their cached videos and searches first |
+| `npm run refresh-videos -- [--lang <code>] [--import <file.json>] [--ban <id,id…>] [--dry-run] [words...]` | Refresh current words' videos, never bringing back banned ones |
+| `npm run top-up-clips -- (--lang <code> <words...> \| --all [--lang <code>]) [--no-youtube] [--dry-run]` | Fill words up to 10 clips without clearing the search cache: preferred channels first, then Qdrant, then YouTube |
+| `npm run cache-channels -- [--lang <code>] [--refresh] [--prune] [--dry-run]` | Cache random long videos from the preferred channels |

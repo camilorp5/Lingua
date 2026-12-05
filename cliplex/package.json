@@ -13,6 +13,7 @@
     "warm-cache": "node server/scripts/warmCache.js",
     "refresh-videos": "node server/scripts/refreshVideos.js",
     "cache-channels": "node server/scripts/cacheChannels.js",
+    "top-up-clips": "node server/scripts/topUpClips.js",
     "test": "node --test \"server/tests/**/*.test.js\""
   },
   "dependencies": {

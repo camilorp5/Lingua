@@ -62,6 +62,8 @@ export default function ReelCard({
   const isPlayerReadyRef = useRef(false);
 
   const [isPlayerReady, setIsPlayerReady] = useState(false);
+  // El iframe se muestra solo cuando ya reproduce: hasta entonces se ve la miniatura.
+  const [hasStartedPlaying, setHasStartedPlaying] = useState(false);
   const [playerReadyVersion, setPlayerReadyVersion] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
   // 'height' = llena el alto y recorta horizontales | 'width' = ajusta al ancho sin recortar
@@ -131,12 +133,9 @@ export default function ReelCard({
 
       try {
         player.setPlaybackRate(playbackRate);
-        if (isActive) {
-          if (typeof clip.startSec === 'number') player.seekTo(clip.startSec, true);
-          player.playVideo();
-        } else {
-          player.pauseVideo();
-        }
+        // El inicio ya va en playerVars.start: un seekTo extra obligaría a volver a cargar.
+        if (isActive) player.playVideo();
+        else player.pauseVideo();
       } catch {
         // El iframe puede desmontarse entre la comprobación y el comando.
       }
@@ -144,8 +143,18 @@ export default function ReelCard({
 
     frameId = requestAnimationFrame(syncPlayer);
     return () => cancelAnimationFrame(frameId);
-  }, [clip?.startSec, clip?.videoId, isActive, isPlayerReady, playerReadyVersion, playbackRate, shouldMountPlayer]);
+  }, [clip?.videoId, isActive, isPlayerReady, playerReadyVersion, playbackRate, shouldMountPlayer]);
 
+  // Al desmontar el reproductor (la tarjeta deja de estar activa) se reinicia su estado,
+  // para que al volver se vea la miniatura hasta que el nuevo iframe reproduzca.
+  const [wasPlayerMounted, setWasPlayerMounted] = useState(shouldMountPlayer);
+  if (wasPlayerMounted !== shouldMountPlayer) {
+    setWasPlayerMounted(shouldMountPlayer);
+    if (!shouldMountPlayer) {
+      setIsPlayerReady(false);
+      setHasStartedPlaying(false);
+    }
+  }
   useEffect(() => {
     if (shouldMountPlayer) return;
     playerRef.current = null;
@@ -248,33 +257,57 @@ export default function ReelCard({
     togglePlayback();
   };
 
-  const opts = {
+  // Opciones estables: react-youtube destruye y recrea el iframe si cambian. El reproductor
+  // solo se monta en la tarjeta activa, así que siempre arranca solo (autoplay).
+  const opts = useMemo(() => ({
     width: '100%',
     height: '100%',
     playerVars: {
-      autoplay: isActive ? 1 : 0,
-      start: clip?.startSec || 0,
-      end: clip?.endSec,
+      autoplay: 1,
+      start: Math.floor(clipStartSec),
+      ...(clipEndSec ? { end: Math.ceil(clipEndSec) } : {}),
       controls: 0,
       modestbranding: 1,
       rel: 0,
       playsinline: 1,
       enablejsapi: 1,
+      iv_load_policy: 3,
+      disablekb: 1,
       ...(typeof window !== 'undefined'
         && !['localhost', '127.0.0.1'].includes(window.location.hostname)
         ? { origin: window.location.origin }
         : {}),
     },
-  };
+  }), [clipEndSec, clipStartSec]);
 
-  // Clases de encuadre para el contenedor del video
+  // Encuadre "Alto": el iframe se agranda de verdad (no con transform: scale) para que YouTube
+  // vea su tamaño real en pantalla y elija una calidad acorde, en vez de estirar una baja.
   const frameClass =
     fitMode === 'height'
-      ? 'absolute inset-0 pointer-events-none origin-center transition-transform duration-300'
+      ? 'absolute pointer-events-none transition-all duration-300'
       : `${widthFitSize ? 'shrink-0' : 'w-full aspect-video'} pointer-events-none transition-all duration-300`;
   const frameStyle = fitMode === 'height'
-    ? { transform: `scale(${heightFitScale})` }
+    ? {
+      width: `${heightFitScale * 100}%`,
+      height: `${heightFitScale * 100}%`,
+      left: `${(1 - heightFitScale) * 50}%`,
+      top: `${(1 - heightFitScale) * 50}%`
+    }
     : widthFitSize || undefined;
+  const thumbnail = clip?.videoId ? (
+    <img
+      src={`https://i.ytimg.com/vi/${clip.videoId}/hqdefault.jpg`}
+      alt={clip.title || keyword}
+      decoding="async"
+      fetchPriority={isActive ? 'high' : 'low'}
+      loading={isActive ? 'eager' : 'lazy'}
+      className={`absolute inset-0 pointer-events-none ${
+        fitMode === 'height'
+          ? 'w-full h-full object-cover scale-110 opacity-80'
+          : 'w-full h-full object-contain opacity-80'
+      }`}
+    />
+  ) : null;
 
   return (
     <div
@@ -283,13 +316,16 @@ export default function ReelCard({
       onClick={handleScreenClick}
     >
       {clip?.videoId ? (
-        shouldMountPlayer ? (
+        <>
+          {/* Miniatura: se ve al instante y mientras el video carga. */}
+          {thumbnail}
+          {shouldMountPlayer && (
           <div
-            className={frameClass}
+            className={`${frameClass} ${hasStartedPlaying ? 'opacity-100' : 'opacity-0'}`}
             style={frameStyle}
           >
             <YouTube
-              key={`${clip.id || clip.videoId}-${fitMode}`}
+              key={clip.id || clip.videoId}
               videoId={clip.videoId}
               opts={opts}
               className="w-full h-full"
@@ -302,6 +338,7 @@ export default function ReelCard({
               }}
               onStateChange={(e) => {
                 if (!getMountedPlayer(e.target, isPlayerReadyRef.current)) return;
+                if (e.data === 1) setHasStartedPlaying(true);
                 if (e.data === 0 && isActive) {
                   e.target.seekTo(clip.startSec || 0, true);
                   e.target.playVideo();
@@ -309,17 +346,8 @@ export default function ReelCard({
               }}
             />
           </div>
-        ) : (
-          <img
-            src={`https://i.ytimg.com/vi/${clip.videoId}/hqdefault.jpg`}
-            alt={clip.title || keyword}
-            className={
-              fitMode === 'height'
-                ? 'w-full h-full object-cover scale-110 opacity-80'
-                : 'w-full h-full object-contain opacity-80'
-            }
-          />
-        )
+          )}
+        </>
       ) : (
         <div className="w-full h-full flex flex-col items-center justify-center bg-slate-950 text-slate-400 px-6 text-center">
           <p className="text-sm font-semibold text-amber-300">

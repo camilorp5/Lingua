@@ -16,10 +16,15 @@ import {
   listPronunciationWords
 } from './services/pronunciationAudio.js';
 import {
+  NOT_FOUND_CACHE_TTL_MS,
+  SEARCH_CACHE_MAX_ENTRIES,
+  SEARCH_CACHE_TTL_MS,
+  getCachedSearchClips,
   getSearchCacheKey,
   normalizeSearchWord,
   purgeSearchCacheForLanguage,
-  purgeSearchCacheForWord
+  purgeSearchCacheForWord,
+  topUpCachedSearch
 } from './cache/searchCache.js';
 import {
   getCachedValue,
@@ -30,9 +35,6 @@ import {
 
 const app = express();
 const PORT = process.env.PORT || 3001;
-const SEARCH_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const NOT_FOUND_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const SEARCH_CACHE_MAX_ENTRIES = 5000;
 // Los videos eliminados por un perfil no deben volver a sugerirse: TTL prácticamente permanente.
 const BLOCKED_TTL_MS = 100 * 365 * 24 * 60 * 60 * 1000;
 const BLOCKED_MAX_ENTRIES = 50000;
@@ -252,6 +254,52 @@ app.post('/api/admin/purge-word', async (req, res) => {
   } catch (err) {
     console.error('[Server] Error en /api/admin/purge-word:', err);
     return res.status(500).json({ error: 'No se pudo limpiar la caché' });
+  }
+});
+
+// Para `npm run top-up-clips`: clips guardados de una palabra, sin lanzar ninguna búsqueda.
+app.post('/api/admin/search-clips', async (req, res) => {
+  if (!process.env.ADMIN_TOKEN) return res.status(404).json({ error: 'No encontrado' });
+  if (!isAdminRequest(req)) return res.status(401).json({ error: 'No autorizado' });
+
+  const { word } = req.body || {};
+  const targetLang = resolveAppLanguage(req.body?.targetLang ?? 'en');
+  if (typeof word !== 'string' || !word.trim()) return res.status(400).json({ error: 'Falta la palabra' });
+  if (!targetLang) return res.status(400).json({ error: 'Idioma no soportado' });
+
+  try {
+    return res.json({ clips: await getCachedSearchClips(targetLang, word) });
+  } catch (err) {
+    console.error('[Server] Error en /api/admin/search-clips:', err);
+    return res.status(500).json({ error: 'No se pudo leer la caché' });
+  }
+});
+
+// Para `npm run top-up-clips`: añade clips a la búsqueda guardada sin borrar los que ya tiene.
+const MAX_TOP_UP_CLIPS = 50;
+app.post('/api/admin/top-up-word', async (req, res) => {
+  if (!process.env.ADMIN_TOKEN) return res.status(404).json({ error: 'No encontrado' });
+  if (!isAdminRequest(req)) return res.status(401).json({ error: 'No autorizado' });
+
+  const { word, clips } = req.body || {};
+  const targetLang = resolveAppLanguage(req.body?.targetLang ?? 'en');
+  if (typeof word !== 'string' || !word.trim()) return res.status(400).json({ error: 'Falta la palabra' });
+  if (!targetLang) return res.status(400).json({ error: 'Idioma no soportado' });
+  if (!Array.isArray(clips) || clips.length > MAX_TOP_UP_CLIPS
+    || clips.some((clip) => !VIDEO_ID_PATTERN.test(clip?.videoId || '') || !Number.isFinite(clip?.startSec))) {
+    return res.status(400).json({ error: `Envía una lista de hasta ${MAX_TOP_UP_CLIPS} clips válidos.` });
+  }
+
+  try {
+    const [banned, blockedChannels] = await Promise.all([getBannedVideoIds(), getBlockedChannels()]);
+    const result = await topUpCachedSearch(targetLang, word, clips, {
+      isExcluded: (clip) => banned.has(clip.videoId) || isChannelBlocked(clip, blockedChannels)
+    });
+    console.log(`[Server] Caché de "${normalizeSearchWord(word)}" (${targetLang}) completada: +${result.added.length}, total ${result.clips.length}.`);
+    return res.json({ ok: true, added: result.added.length, total: result.clips.length });
+  } catch (err) {
+    console.error('[Server] Error en /api/admin/top-up-word:', err);
+    return res.status(500).json({ error: 'No se pudo actualizar la caché' });
   }
 });
 
