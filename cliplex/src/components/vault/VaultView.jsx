@@ -36,6 +36,14 @@ export default function VaultView({
     ));
   }
 
+  const isSelected = (word) => selectedWords.some((selected) => selected.toLowerCase() === word.toLowerCase());
+  const allSelected = words.length > 0 && words.every((word) => isSelected(word.word));
+
+  // Selecciona todas las palabras de la bóveda (o quita la selección si ya estaban todas).
+  function toggleSelectAll() {
+    setSelectedWords(allSelected ? [] : words.map((word) => word.word));
+  }
+
   return (
     <div className="app-view w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
       <header className="flex justify-between items-center border-b border-slate-800 pb-3">
@@ -84,12 +92,25 @@ export default function VaultView({
         </div>
       ) : (
         <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-slate-400">
+              {selectedWords.length} de {words.length} seleccionadas
+            </span>
+            <button
+              type="button"
+              onClick={toggleSelectAll}
+              aria-pressed={allSelected}
+              className="rounded-xl border border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-200 transition-colors hover:border-amber-400 hover:text-amber-300"
+            >
+              {allSelected ? '✕ Quitar selección' : '☑️ Seleccionar todas'}
+            </button>
+          </div>
           {words.map((word) => (
             <article key={`${word.word}-${word.savedAt}`} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap justify-between items-center gap-3">
               <div className="flex min-w-0 flex-1 items-start gap-3">
                 <input
                   type="checkbox"
-                  checked={selectedWords.some((selected) => selected.toLowerCase() === word.word.toLowerCase())}
+                  checked={isSelected(word.word)}
                   onChange={() => toggleSelectedWord(word.word)}
                   aria-label={`Buscar clips para ${word.word}`}
                   className="mt-1 accent-amber-400"
