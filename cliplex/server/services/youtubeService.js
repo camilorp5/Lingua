@@ -20,6 +20,7 @@ import { getWordVariants } from './wordVariants.js';
 import { getQdrantConfig, getVideoPointId as getTranscriptPointId, qdrantRequest } from './qdrantClient.js';
 import { getBannedVideoIds, withoutBannedClips } from './bannedVideos.js';
 import { getChannelLibrary } from './channelLibrary.js';
+import { getBlockedChannels, isChannelBlocked, withoutBlockedChannelClips } from './blockedChannels.js';
 
 const execFile = promisify(execFileCallback);
 const TRANSCRIPT_TIMEOUT_MS = 60_000;
@@ -397,10 +398,13 @@ function getMatchWindow(transcript, matchIndex) {
   };
 }
 
-function buildClip({ videoId, title, channelTitle }, transcript, window) {
+function buildClip({ videoId, title, channelTitle, channelId }, transcript, window) {
   return {
     id: `${videoId}_${window.startSec}`,
     videoId,
+    // Para reconocer canales vetados también en búsquedas ya guardadas.
+    ...(channelId ? { channelId } : {}),
+    ...(channelTitle ? { channelTitle } : {}),
     creator: `@${(channelTitle || 'youtube').replace(/\s+/g, '_').toLowerCase()}`,
     title: title || `Video de YouTube ${videoId}`,
     startSec: window.startSec,
@@ -585,7 +589,7 @@ async function findCachedClipsForWord(word, lang, matcher = createWordMatcher(wo
 
   await scrollQdrantPoints(config, (points) => {
     for (const point of points) {
-      if (bannedIds.has(point.payload?.videoId)) continue;
+      if (bannedIds.has(point.payload?.videoId) || bannedIds.blocksChannel?.(point.payload)) continue;
       const result = evaluateCachedPoint(point, word, lang, matcher);
       console.info(`[Transcript cache] ${result.message}`);
       if (result.clip) clips.set(`${result.clip.videoId}:${result.clip.startSec}`, result.clip);
@@ -705,7 +709,8 @@ function filterEligibleCandidates(candidates, videoDetails, lang, word, source, 
       return;
     }
     // Videos eliminados por el usuario: prohibidos para siempre (ni transcripción ni caché).
-    if (bannedIds.has(videoId)) {
+    // Canales vetados (server/config/blockedChannels.js).
+    if (bannedIds.has(videoId) || bannedIds.blocksChannel?.(item.snippet)) {
       bannedCount += 1;
       return;
     }
@@ -893,7 +898,8 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
                 language: lang,
                 transcriptLanguage,
                 title: snippet.title,
-                channelTitle: snippet.channelTitle
+                channelTitle: snippet.channelTitle,
+                channelId: snippet.channelId
               });
               console.info(`[Transcript cache] SAVED ${videoId}`);
             } catch (error) {
@@ -913,7 +919,7 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
 
         const clip = annotateClip(
           buildClip(
-            { videoId, title: snippet.title, channelTitle: snippet.channelTitle },
+            { videoId, title: snippet.title, channelTitle: snippet.channelTitle, channelId: snippet.channelId },
             transcript,
             getMatchWindow(transcript, matchIndex)
           ),
@@ -946,7 +952,8 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
               language: lang,
               ...(transcriptLanguage ? { transcriptLanguage } : {}),
               title: snippet.title,
-              channelTitle: snippet.channelTitle
+              channelTitle: snippet.channelTitle,
+              channelId: snippet.channelId
             });
             console.info(`[Transcript cache] Intervalo guardado ${videoId} (${match.word})`);
           } catch (error) {
@@ -1085,7 +1092,8 @@ async function findChannelClipsForWord(word, lang, matcher, bannedIds) {
   // Los "cortes" de un canal repiten fragmentos de sus episodios: no se repite la misma frase.
   const seenSentences = new Set();
   for (const video of shuffleClips(library)) {
-    if (bannedIds.has(video.videoId) || isExcludedLanguageVariant(video.transcriptLanguage, lang)) continue;
+    if (bannedIds.has(video.videoId) || bannedIds.blocksChannel?.(video)
+      || isExcludedLanguageVariant(video.transcriptLanguage, lang)) continue;
     const transcript = normalizeTranscriptSegments(video.transcript);
     if (!transcript) continue;
     const { indexes, matchType } = findAllWordMatches(transcript, matcher);
@@ -1109,12 +1117,18 @@ async function findChannelClipsForWord(word, lang, matcher, bannedIds) {
 }
 
 export async function findClipsForWord(word, lang = 'en') {
-  return withoutBannedClips(await findClipsExcludingBanned(word, lang), await getBannedVideoIds());
+  const clips = withoutBannedClips(await findClipsExcludingBanned(word, lang), await getBannedVideoIds());
+  return withoutBlockedChannelClips(clips, await getBlockedChannels());
 }
 
 // Si no se puede leer la lista de prohibidos, la búsqueda falla: nunca se arriesga a traerlos.
 async function findClipsExcludingBanned(word, lang) {
-  const bannedIds = await getBannedVideoIds();
+  const [bannedVideoIds, blockedChannels] = await Promise.all([getBannedVideoIds(), getBlockedChannels()]);
+  // Exclusiones que recorren todo el flujo: videos prohibidos (`has`) y canales vetados (`blocksChannel`).
+  const bannedIds = {
+    has: (videoId) => bannedVideoIds.has(videoId),
+    blocksChannel: (item) => isChannelBlocked(item, blockedChannels)
+  };
   const { variants } = await getWordVariants(word, lang);
   const matcher = createWordMatcher(word, variants);
   if (variants.length) {

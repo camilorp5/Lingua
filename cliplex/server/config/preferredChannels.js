@@ -7,7 +7,7 @@
 //
 // Después de cambiar esta lista, vuelve a ejecutar `npm run cache-channels`.
 export const PREFERRED_CHANNELS = {
-  pt: ['@portadosfundos', '@canalgnt'],
+  pt: ['@portadosfundos', '@canalgnt', '@BBCNewsBrasil', '@g1globo'],
   en: [],
   es: [],
   it: [],

@@ -24,6 +24,7 @@ import {
 } from '../services/channelLibrary.js';
 import { fetchVideoTranscript, isVideoLanguageAllowed } from '../services/youtubeService.js';
 import { getBannedVideoIds } from '../services/bannedVideos.js';
+import { getBlockedChannels, isChannelBlocked } from '../services/blockedChannels.js';
 import { resolveAppLanguage } from '../services/languagePolicy.js';
 import { purgeSearchCacheForLanguage } from '../cache/searchCache.js';
 import { purgeRemoteServers } from './lib/remoteCache.js';
@@ -91,8 +92,18 @@ function logRejectedLongVideos(uploads, { lang, bannedIds, excludeIds, minDurati
   });
 }
 
-async function cacheChannel(handle, lang, { refresh, dryRun, bannedIds }) {
+async function skipBlockedChannel(handle, existing, dryRun) {
+  if (existing.length && !dryRun) await deleteLibraryVideos(existing.map((video) => video.videoId));
+  console.log(`  ✗ ${handle}: está vetado en blockedChannels.js; se omite${existing.length ? ` y ${dryRun ? 'se borrarían' : 'se borraron'} sus ${existing.length} videos guardados` : ''}.`);
+  return 0;
+}
+
+async function cacheChannel(handle, lang, { refresh, dryRun, bannedIds, blockedChannels }) {
   const existing = await getLibraryPoints({ lang, handle });
+  // Un canal vetado (blockedChannels.js) gana a la lista de preferidos.
+  if (isChannelBlocked({ channelTitle: existing[0]?.channelTitle }, blockedChannels) || blockedChannels.titles.has(handle)) {
+    return skipBlockedChannel(handle, existing, dryRun);
+  }
   const keep = refresh ? [] : existing.filter((video) => !bannedIds.has(video.videoId));
   const needed = VIDEOS_PER_CHANNEL - keep.length;
   if (needed <= 0) {
@@ -101,6 +112,9 @@ async function cacheChannel(handle, lang, { refresh, dryRun, bannedIds }) {
   }
 
   const channel = await resolveChannel(handle);
+  if (isChannelBlocked({ channelId: channel.channelId, channelTitle: channel.title }, blockedChannels)) {
+    return skipBlockedChannel(handle, existing, dryRun);
+  }
   const uploads = await listChannelVideos(channel.uploadsPlaylistId);
   const excludeIds = new Set(keep.map((video) => video.videoId));
   const candidates = shuffle(selectCandidates(uploads, {
@@ -185,6 +199,7 @@ async function main() {
 
   const channelsByLang = getConfiguredChannels();
   const bannedIds = await getBannedVideoIds({ fresh: true });
+  const blockedChannels = await getBlockedChannels();
   if (options.dryRun) console.log('Simulación (--dry-run): no se descarga ni se guarda nada.\n');
 
   let failures = 0;
@@ -204,7 +219,7 @@ async function main() {
     let savedForLang = 0;
     for (const handle of handles) {
       try {
-        savedForLang += await cacheChannel(handle, lang, { ...options, bannedIds });
+        savedForLang += await cacheChannel(handle, lang, { ...options, bannedIds, blockedChannels });
       } catch (error) {
         failures += 1;
         console.error(`  ✗ ${handle}: ${error.message}`);

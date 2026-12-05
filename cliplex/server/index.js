@@ -4,6 +4,7 @@ import express from 'express';
 import cors from 'cors';
 import { findClipsForWord } from './services/youtubeService.js';
 import { banVideos, getBannedVideoIds } from './services/bannedVideos.js';
+import { getBlockedChannels, isChannelBlocked } from './services/blockedChannels.js';
 import { logYouTubeNetworkConfig } from './services/youtubeNetwork.js';
 import { resolveAppLanguage } from './services/languagePolicy.js';
 import { FLASHCARD_LANGUAGES, getFlashcardContent, isValidFlashcardWord } from './services/flashcardContent.js';
@@ -63,9 +64,13 @@ async function getExcludedVideoIds(profileId, targetLang, normalizedWord) {
   return blocked;
 }
 
-function filterBlockedResponse(response, blockedIds, word) {
-  if (!blockedIds.size || response.status !== 200 || !Array.isArray(response.body)) return response;
-  const clips = response.body.filter((clip) => !blockedIds.has(clip.videoId));
+// Quita videos eliminados/prohibidos y de canales vetados (también de búsquedas ya guardadas).
+function filterBlockedResponse(response, blockedIds, word, blockedChannels) {
+  const hasChannels = blockedChannels && !blockedChannels.isEmpty;
+  if ((!blockedIds.size && !hasChannels) || response.status !== 200 || !Array.isArray(response.body)) return response;
+  const clips = response.body.filter((clip) => (
+    !blockedIds.has(clip.videoId) && !(hasChannels && isChannelBlocked(clip, blockedChannels))
+  ));
   return clips.length
     ? { status: 200, body: clips }
     : { status: 404, body: { error: `No quedan videos disponibles para "${word}" en este perfil.` } };
@@ -95,14 +100,17 @@ app.get('/api/clips', async (req, res) => {
   const cacheKey = getSearchCacheKey(targetLang, normalizedWord);
 
   try {
-    const blockedIds = await getExcludedVideoIds(profileId, targetLang, normalizedWord);
+    const [blockedIds, blockedChannels] = await Promise.all([
+      getExcludedVideoIds(profileId, targetLang, normalizedWord),
+      getBlockedChannels()
+    ]);
     const cachedResponse = await getCachedValue('searches', cacheKey);
     // Una entrada vaciada al eliminar videos se trata como ausente para volver a buscar.
     const isEmptyCachedList = cachedResponse?.status === 200
       && Array.isArray(cachedResponse.body)
       && cachedResponse.body.length === 0;
     if (cachedResponse && !isEmptyCachedList) {
-      const filtered = filterBlockedResponse(cachedResponse, blockedIds, word.trim());
+      const filtered = filterBlockedResponse(cachedResponse, blockedIds, word.trim(), blockedChannels);
       return res.status(filtered.status).json(filtered.body);
     }
 
@@ -115,7 +123,7 @@ app.get('/api/clips', async (req, res) => {
       response,
       { ttlMs: SEARCH_CACHE_TTL_MS, maxEntries: SEARCH_CACHE_MAX_ENTRIES }
     );
-    const filtered = filterBlockedResponse(response, blockedIds, word.trim());
+    const filtered = filterBlockedResponse(response, blockedIds, word.trim(), blockedChannels);
     return res.status(filtered.status).json(filtered.body);
   } catch (err) {
     const status = err?.status || 500;
