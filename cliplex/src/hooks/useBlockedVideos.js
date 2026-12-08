@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { syncBannedVideos } from '../services/apiClient.js';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fetchBannedVideoIds, syncBannedVideos } from '../services/apiClient.js';
 
 const STORAGE_KEY = 'clipLex_blocked_videos';
 const EMPTY_BLOCKED = {};
@@ -19,6 +19,9 @@ function getWordKey(language, word) {
 }
 
 const SYNC_CHUNK_SIZE = 1000;
+// Cada cuánto se vuelve a pedir la lista global (además de al volver a la pestaña).
+const BANNED_REFRESH_MS = 60_000;
+const EMPTY_BANNED = new Set();
 
 // Todos los videos eliminados en este navegador (de todos los perfiles).
 function listBlockedVideos(blockedByProfile) {
@@ -36,12 +39,14 @@ function listBlockedVideos(blockedByProfile) {
   return [...videos.values()];
 }
 
-// Videos que cada perfil eliminó para una palabra concreta:
-// { [profileId]: { [`${idioma}:${palabra}`]: [videoId, ...] } }
-// Además se envían al servidor, que los prohíbe para siempre (`enabled`: tras elegir perfil).
+// Un video eliminado desaparece para todos: cualquier perfil, palabra y dispositivo.
+// - Este navegador guarda lo que eliminó cada perfil (para ocultarlo al instante y reenviarlo
+//   si el servidor no lo recibió): { [profileId]: { [`${idioma}:${palabra}`]: [videoId, ...] } }
+// - El servidor lo prohíbe en la lista global, que aquí se consulta periódicamente para
+//   ocultar también lo eliminado desde otros dispositivos (`enabled`: tras elegir perfil).
 export default function useBlockedVideos(profileId, { enabled = true } = {}) {
   const [blockedByProfile, setBlockedByProfile] = useState(readBlockedVideos);
-  const blocked = (profileId && blockedByProfile[profileId]) || EMPTY_BLOCKED;
+  const [bannedIds, setBannedIds] = useState(EMPTY_BANNED);
 
   useEffect(() => {
     try {
@@ -74,9 +79,41 @@ export default function useBlockedVideos(profileId, { enabled = true } = {}) {
     })();
   }, [blockedByProfile, enabled]);
 
-  const isVideoBlocked = useCallback((videoId, word, language) => (
-    Boolean(videoId) && (blocked[getWordKey(language, word)] || []).includes(videoId)
-  ), [blocked]);
+  // Lista global: al entrar, cada minuto y al volver a la pestaña.
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const controller = new AbortController();
+    const refresh = async () => {
+      if (document.visibilityState === 'hidden') return;
+      try {
+        const ids = await fetchBannedVideoIds({ signal: controller.signal });
+        setBannedIds((current) => (
+          current.size === ids.length && ids.every((videoId) => current.has(videoId)) ? current : new Set(ids)
+        ));
+      } catch (error) {
+        if (error.name !== 'AbortError') {
+          console.warn('[Lingua] No se pudo leer la lista de videos eliminados:', error.message);
+        }
+      }
+    };
+    refresh();
+    const timer = setInterval(refresh, BANNED_REFRESH_MS);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [enabled]);
+
+  // Eliminados en este navegador (por cualquier perfil) + lista global.
+  const hiddenIds = useMemo(() => {
+    const ids = new Set(bannedIds);
+    listBlockedVideos(blockedByProfile).forEach(({ videoId }) => ids.add(videoId));
+    return ids;
+  }, [bannedIds, blockedByProfile]);
+
+  const isVideoBlocked = useCallback((videoId) => hiddenIds.has(videoId), [hiddenIds]);
 
   const blockVideo = useCallback((videoId, word, language) => {
     if (!profileId || !videoId || !word) return;

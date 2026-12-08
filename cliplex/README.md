@@ -161,7 +161,7 @@ The script:
 
 ### Deleted (banned) videos
 
-Deleting a video in the app bans it globally: it is never shown, cached or downloaded again, for any word or profile. The ban list lives in Qdrant (collection `<QDRANT_COLLECTION>-banned`, or `QDRANT_BANNED_COLLECTION`), so it survives Render redeploys and is shared by local servers, Render and the scripts. When a profile is opened, the browser also sends its locally saved deletions to `POST /api/clips/banned`. That picks up videos deleted before this feature existed.
+Deleting a video in the app bans it globally: it is never shown, cached or downloaded again, for any word or profile. The ban list lives in Qdrant (collection `<QDRANT_COLLECTION>-banned`, or `QDRANT_BANNED_COLLECTION`), so it survives Render redeploys and is shared by local servers, Render and the scripts. The app reads the list from `GET /api/clips/banned` when a profile is opened, every minute and when the tab regains focus, and hides those videos in every profile and device, including feeds that were already loaded. When a profile is opened, the browser also sends its locally saved deletions to `POST /api/clips/banned`. That picks up videos deleted before this feature existed.
 
 To export deletions from the browser, run this in the app's developer console and save the result as a `.json` file:
 

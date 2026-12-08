@@ -156,19 +156,14 @@ export default function App() {
   };
 
   const currentWord = wordList[activeWordIndex];
-  const currentWordText = currentWord?.word;
   const currentWordRawClips = currentWord?.clips;
   const currentWordClips = useMemo(
-    () => (currentWordRawClips || []).filter(
-      (clip) => !isVideoBlocked(clip.videoId, currentWordText, targetLang)
-    ),
-    [currentWordRawClips, currentWordText, isVideoBlocked, targetLang]
+    () => (currentWordRawClips || []).filter((clip) => !isVideoBlocked(clip.videoId)),
+    [currentWordRawClips, isVideoBlocked]
   );
   const visibleMixedClips = useMemo(
-    () => mixedClips.filter(
-      (clip) => !isVideoBlocked(clip.videoId, clip.keyword, clip.feedLang || targetLang)
-    ),
-    [isVideoBlocked, mixedClips, targetLang]
+    () => mixedClips.filter((clip) => !isVideoBlocked(clip.videoId)),
+    [isVideoBlocked, mixedClips]
   );
   const currentClip = currentWordClips[activeClipIndex] || currentWordClips[0];
   const reportActiveFeedIndex = useCallback((index) => {
@@ -347,7 +342,7 @@ export default function App() {
     const status = statusesByLanguageRef.current[language]?.[word.toLocaleLowerCase()];
     // Amarillas: menos clips. Rojas: todos, y colocados antes (ver mergeIntoFeedTail).
     const wordClips = limitClipsForStatus(clips
-      .filter((clip) => !isVideoBlocked(clip.videoId, word, language))
+      .filter((clip) => !isVideoBlocked(clip.videoId))
       .map((clip) => ({ ...clip, keyword: word, feedLang: language, vocabularyWord: wordEntry })), status);
 
     setMixedClips((current) => {
@@ -443,13 +438,13 @@ export default function App() {
     if (!clip?.videoId || !word) return;
     const language = clip.feedLang || targetLang;
     setClipRemovalError('');
-    // Se oculta de inmediato en este perfil aunque el servidor no responda.
+    // Se oculta de inmediato aunque el servidor no responda; el servidor lo elimina para todos.
     blockVideo(clip.videoId, word, language);
     try {
       await blockClip({ profileId: activeProfileId, word, targetLang: language, videoId: clip.videoId });
     } catch (error) {
       console.error('Could not remove the clip on the server:', error);
-      setClipRemovalError('El video se ocultó en este dispositivo, pero no se pudo eliminar de la caché del servidor.');
+      setClipRemovalError('El video se ocultó en este dispositivo, pero no se pudo eliminar para los demás. Se reintentará al volver a abrir la app.');
     }
   }
 

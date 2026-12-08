@@ -271,7 +271,7 @@ export default function ReelCard({
 
   const handleRemove = () => {
     const confirmed = window.confirm(
-      `¿Eliminar este video? No volverá a aparecer para "${keyword}" en este perfil.`
+      '¿Eliminar este video para todos? No volverá a aparecer en ningún perfil ni dispositivo.'
     );
     if (!confirmed) return;
     pausePlayer();

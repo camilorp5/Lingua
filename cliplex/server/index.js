@@ -193,8 +193,8 @@ app.get('/api/words', async (req, res) => {
   }
 });
 
-// Elimina un video para una palabra y un perfil: lo quita de la caché de búsqueda
-// y lo añade a la lista de bloqueo del perfil para no volver a sugerirlo.
+// Elimina un video para todos: lo prohíbe en la lista global (ningún perfil ni dispositivo
+// vuelve a recibirlo, para ninguna palabra) y lo quita de la caché de búsqueda.
 app.post('/api/clips/block', async (req, res) => {
   const { profileId, word, videoId } = req.body || {};
   const targetLang = resolveAppLanguage(req.body?.targetLang ?? 'en');
@@ -233,11 +233,23 @@ app.post('/api/clips/block', async (req, res) => {
     // Prohibido para siempre y para todas las palabras: no se vuelve a mostrar, cachear ni descargar.
     await banVideos([{ videoId, word: normalizedWord, lang: targetLang, source: 'app' }]);
 
-    console.log(`[Server] Video ${videoId} eliminado ("${normalizedWord}", ${targetLang}, perfil ${profileId}) y prohibido.`);
+    console.log(`[Server] Video ${videoId} eliminado para todos ("${normalizedWord}", ${targetLang}, desde el perfil ${profileId}).`);
     return res.json({ ok: true });
   } catch (err) {
     console.error('[Server] Error en /api/clips/block:', err);
     return res.status(500).json({ error: 'No se pudo eliminar el video' });
+  }
+});
+
+// Lista global de videos eliminados. La app la consulta para ocultarlos también en los
+// perfiles y dispositivos que ya los tenían cargados.
+app.get('/api/clips/banned', async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    return res.json({ videoIds: [...await getBannedVideoIds()] });
+  } catch (err) {
+    console.error('[Server] Error en GET /api/clips/banned:', err);
+    return res.status(503).json({ error: 'No se pudo leer la lista de videos eliminados' });
   }
 });
 

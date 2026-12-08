@@ -209,6 +209,14 @@ export async function blockClip({ profileId, word, targetLang, videoId }) {
   return data;
 }
 
+/** IDs de los videos eliminados para todos (lista global del servidor). */
+export async function fetchBannedVideoIds({ signal } = {}) {
+  const res = await fetch(`${API_BASE_URL}/api/clips/banned`, { signal, cache: 'no-store' });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || `Error HTTP ${res.status}`);
+  return (Array.isArray(data?.videoIds) ? data.videoIds : []).filter((videoId) => typeof videoId === 'string');
+}
+
 /**
  * Envía al servidor los videos eliminados guardados en este navegador para que queden
  * prohibidos en la lista global (no se vuelven a mostrar, cachear ni descargar).
