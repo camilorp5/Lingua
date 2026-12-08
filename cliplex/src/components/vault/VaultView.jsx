@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import useAvailableWords from '../../hooks/useAvailableWords.js';
 
 // Color de la última evaluación semanal.
 const STATUS_BADGES = {
@@ -21,6 +22,12 @@ export default function VaultView({
 }) {
   const [newWord, setNewWord] = useState('');
   const [selectedWords, setSelectedWords] = useState([]);
+  // Palabras con videos ya guardados en el servidor que aún no están en la bóveda.
+  const { words: cachedWords, isLoading: isLoadingAvailable, error: availableError } = useAvailableWords(targetLang);
+  const availableWords = useMemo(() => {
+    const saved = new Set(words.map((word) => word.word.toLowerCase()));
+    return cachedWords.filter((item) => !saved.has(item.word.toLowerCase()));
+  }, [cachedWords, words]);
 
   function addWord(event) {
     event.preventDefault();
@@ -45,10 +52,26 @@ export default function VaultView({
 
   const isSelected = (word) => selectedWords.some((selected) => selected.toLowerCase() === word.toLowerCase());
   const allSelected = words.length > 0 && words.every((word) => isSelected(word.word));
+  const selectedSavedCount = words.filter((word) => isSelected(word.word)).length;
+  const selectedAvailableCount = availableWords.filter((item) => isSelected(item.word)).length;
+  const allAvailableSelected = availableWords.length > 0 && selectedAvailableCount === availableWords.length;
 
   // Selecciona todas las palabras de la bóveda (o quita la selección si ya estaban todas).
+  // Solo cambia las palabras de su sección; la selección de la otra se conserva.
+  function setSectionSelection(sectionWords, selected) {
+    const section = new Set(sectionWords.map((word) => word.toLowerCase()));
+    setSelectedWords((current) => {
+      const others = current.filter((word) => !section.has(word.toLowerCase()));
+      return selected ? [...others, ...sectionWords] : others;
+    });
+  }
+
   function toggleSelectAll() {
-    setSelectedWords(allSelected ? [] : words.map((word) => word.word));
+    setSectionSelection(words.map((word) => word.word), !allSelected);
+  }
+
+  function toggleSelectAllAvailable() {
+    setSectionSelection(availableWords.map((item) => item.word), !allAvailableSelected);
   }
 
   return (
@@ -92,7 +115,7 @@ export default function VaultView({
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-slate-400">
-              {selectedWords.length} de {words.length} seleccionadas
+              {selectedSavedCount} de {words.length} seleccionadas
             </span>
             <button
               type="button"
@@ -155,13 +178,63 @@ export default function VaultView({
           ))}
         </div>
       )}
+
+      {/* Palabras con videos ya en caché: se ofrecen sin seleccionar y sin guardarlas en la bóveda. */}
+      {(availableWords.length > 0 || isLoadingAvailable || availableError) && (
+        <section className="flex flex-col gap-3 border-t border-slate-800 pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-black text-white">Palabras disponibles</h3>
+              <p className="text-xs text-slate-400">
+                {isLoadingAvailable
+                  ? 'Cargando…'
+                  : `${selectedAvailableCount} de ${availableWords.length} seleccionadas · ya tienen videos`}
+              </p>
+            </div>
+            {availableWords.length > 0 && (
+              <button
+                type="button"
+                onClick={toggleSelectAllAvailable}
+                aria-pressed={allAvailableSelected}
+                className="shrink-0 rounded-xl border border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-200 transition-colors hover:border-amber-400 hover:text-amber-300"
+              >
+                {allAvailableSelected ? '✕ Quitar selección' : '☑️ Seleccionar todas'}
+              </button>
+            )}
+          </div>
+          {availableError && <p className="text-xs text-rose-300">{availableError}</p>}
+          <div className="flex flex-wrap gap-2">
+            {availableWords.map((item) => {
+              const selected = isSelected(item.word);
+              return (
+                <button
+                  key={item.word}
+                  type="button"
+                  onClick={() => toggleSelectedWord(item.word)}
+                  aria-pressed={selected}
+                  title={`${item.clips} videos`}
+                  className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-bold transition-colors ${
+                    selected
+                      ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-500'
+                  }`}
+                >
+                  <span>{selected ? '✓' : '＋'}</span>
+                  <span>{item.word}</span>
+                  <span className="text-[10px] font-normal text-slate-400">🎬 {item.clips}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
       <button
         type="button"
         onClick={() => onSearchAndMix(targetLang, selectedWords)}
         disabled={isSearching || selectedWords.length === 0}
         className="sticky bottom-0 rounded-2xl bg-purple-500 py-3 text-sm font-black text-white shadow-lg disabled:opacity-50"
       >
-        Guardar palabras ({selectedWords.length})
+        Ver videos ({selectedWords.length})
       </button>
     </div>
   );

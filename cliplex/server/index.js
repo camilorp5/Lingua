@@ -21,6 +21,7 @@ import {
   SEARCH_CACHE_TTL_MS,
   getCachedSearchClips,
   getSearchCacheKey,
+  listSearchCacheWordsWithClips,
   normalizeSearchWord,
   purgeSearchCacheForLanguage,
   purgeSearchCacheForWord,
@@ -142,6 +143,25 @@ app.get('/api/clips', async (req, res) => {
     }
 
     return res.status(status).json(body);
+  }
+});
+
+// Palabras del idioma que ya tienen videos en caché (la bóveda las ofrece sin lanzar búsquedas).
+app.get('/api/words', async (req, res) => {
+  const targetLang = resolveAppLanguage(req.query.targetLang ?? 'en');
+  if (!targetLang) {
+    return res.status(400).json({ error: `Idioma no soportado: ${req.query.targetLang}` });
+  }
+
+  try {
+    const [banned, blockedChannels] = await Promise.all([getBannedVideoIds(), getBlockedChannels()]);
+    const words = await listSearchCacheWordsWithClips(targetLang, {
+      isExcluded: (clip) => banned.has(clip.videoId) || isChannelBlocked(clip, blockedChannels)
+    });
+    return res.json({ lang: targetLang, words });
+  } catch (err) {
+    console.error('[Server] Error en /api/words:', err);
+    return res.status(500).json({ error: 'No se pudieron listar las palabras disponibles' });
   }
 });
 

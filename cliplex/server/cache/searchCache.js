@@ -71,3 +71,15 @@ export async function listSearchCacheWords() {
       return { lang: rest.slice(0, separator), word: rest.slice(separator + 1) };
     });
 }
+
+// Palabras de un idioma con videos guardados: [{ word, clips }] (clips = cuántos quedan tras
+// quitar los excluidos). Sin búsquedas vacías ni 404.
+export async function listSearchCacheWordsWithClips(targetLang, { isExcluded = () => false } = {}) {
+  const words = [];
+  for (const { lang, word } of await listSearchCacheWords()) {
+    if (lang !== targetLang) continue;
+    const clips = (await getCachedSearchClips(lang, word)).filter((clip) => !isExcluded(clip)).length;
+    if (clips) words.push({ word, clips });
+  }
+  return words.sort((left, right) => left.word.localeCompare(right.word, targetLang));
+}

@@ -183,6 +183,17 @@ async function requestWordClips({
 
 export const getClips = fetchWordClips;
 
+/** Palabras del idioma que ya tienen videos en la caché del servidor: [{ word, clips }]. */
+export async function fetchAvailableWords({ targetLang, signal }) {
+  const params = new URLSearchParams({ targetLang });
+  const res = await fetch(`${API_BASE_URL}/api/words?${params.toString()}`, { signal });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || `Error HTTP ${res.status}`);
+  return (Array.isArray(data?.words) ? data.words : [])
+    .filter((item) => typeof item?.word === 'string' && item.word.trim())
+    .map((item) => ({ word: item.word.trim(), clips: Number(item.clips) || 0 }));
+}
+
 export async function blockClip({ profileId, word, targetLang, videoId }) {
   forgetCachedVideo(videoId);
   const res = await fetch(`${API_BASE_URL}/api/clips/block`, {
