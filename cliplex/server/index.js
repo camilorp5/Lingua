@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
-import { findClipsForWord } from './services/youtubeService.js';
+import { findClipsForWord, listCachedWordCounts } from './services/youtubeService.js';
 import { banVideos, getBannedVideoIds } from './services/bannedVideos.js';
 import { getBlockedChannels, isChannelBlocked } from './services/blockedChannels.js';
 import { logYouTubeNetworkConfig } from './services/youtubeNetwork.js';
@@ -146,7 +146,27 @@ app.get('/api/clips', async (req, res) => {
   }
 });
 
-// Palabras del idioma que ya tienen videos en caché (la bóveda las ofrece sin lanzar búsquedas).
+// Palabras con videos guardados en Qdrant, por idioma. Recorrer la colección es lento, así que
+// se recuerda unos minutos. Si Qdrant falla, la lista sale solo de la caché de búsquedas.
+const STORED_WORDS_TTL_MS = 5 * 60 * 1000;
+const MAX_LISTED_CLIPS = 10;
+const storedWordsByLang = new Map();
+
+async function getStoredWordCounts(targetLang, isExcluded) {
+  const cached = storedWordsByLang.get(targetLang);
+  if (cached && cached.expiresAt > Date.now()) return cached.words;
+  try {
+    const words = await listCachedWordCounts(targetLang, { isExcluded });
+    storedWordsByLang.set(targetLang, { words, expiresAt: Date.now() + STORED_WORDS_TTL_MS });
+    return words;
+  } catch (error) {
+    console.warn(`[Server] No se pudieron listar las palabras de Qdrant (${targetLang}): ${error.message}`);
+    return cached?.words || [];
+  }
+}
+
+// Palabras del idioma que ya tienen videos guardados (búsquedas en caché y Qdrant): la bóveda
+// las ofrece sin lanzar búsquedas.
 app.get('/api/words', async (req, res) => {
   const targetLang = resolveAppLanguage(req.query.targetLang ?? 'en');
   if (!targetLang) {
@@ -155,9 +175,17 @@ app.get('/api/words', async (req, res) => {
 
   try {
     const [banned, blockedChannels] = await Promise.all([getBannedVideoIds(), getBlockedChannels()]);
-    const words = await listSearchCacheWordsWithClips(targetLang, {
-      isExcluded: (clip) => banned.has(clip.videoId) || isChannelBlocked(clip, blockedChannels)
-    });
+    const isExcluded = (clip) => banned.has(clip.videoId) || isChannelBlocked(clip, blockedChannels);
+    const [searched, stored] = await Promise.all([
+      listSearchCacheWordsWithClips(targetLang, { isExcluded }),
+      getStoredWordCounts(targetLang, isExcluded)
+    ]);
+    // La búsqueda guardada manda (es lo que devolverá /api/clips); Qdrant aporta el resto.
+    const byWord = new Map(stored.map((item) => [item.word, Math.min(item.clips, MAX_LISTED_CLIPS)]));
+    searched.forEach((item) => byWord.set(item.word, item.clips));
+    const words = [...byWord]
+      .map(([word, clips]) => ({ word, clips }))
+      .sort((left, right) => left.word.localeCompare(right.word, targetLang));
     return res.json({ lang: targetLang, words });
   } catch (err) {
     console.error('[Server] Error en /api/words:', err);

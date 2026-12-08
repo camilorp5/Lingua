@@ -565,14 +565,14 @@ function evaluateCachedPoint(point, word, lang, matcher) {
     : { status: 'no-match', payload, relatedToWord: hasWordMatch, message: `${payload.videoId}: transcripción guardada sin coincidencia para "${word}".` };
 }
 
-async function scrollQdrantPoints(config, onPage) {
+async function scrollQdrantPoints(config, onPage, { withPayload = true } = {}) {
   let offset;
   do {
     const data = await qdrantRequest(config, '/points/scroll', {
       method: 'POST',
       body: {
         limit: 100,
-        with_payload: true,
+        with_payload: withPayload,
         with_vector: false,
         ...(offset === undefined ? {} : { offset })
       }
@@ -667,6 +667,32 @@ export async function listCachedWords() {
     return false;
   });
   return [...words.values()].sort((a, b) => a.lang.localeCompare(b.lang) || a.word.localeCompare(b.word));
+}
+
+/**
+ * Palabras de un idioma con videos guardados en Qdrant: [{ word, clips }], donde `clips` es
+ * cuántos videos tienen un fragmento guardado para la palabra. No descarga las transcripciones.
+ * Qdrant sobrevive a los redeploys; la caché de búsquedas del servidor no.
+ */
+export async function listCachedWordCounts(lang, { isExcluded = () => false } = {}) {
+  const config = getQdrantConfig();
+  await ensureQdrantCollection(config);
+  const counts = new Map();
+  await scrollQdrantPoints(config, (points) => {
+    for (const point of points) {
+      const payload = point.payload || {};
+      if (typeof payload.videoId !== 'string' || isExcluded(payload)) continue;
+      if (isExcludedLanguageVariant(payload.transcriptLanguage, lang) || isExcludedLanguageVariant(payload.language, lang)) continue;
+      const words = new Set();
+      for (const match of Array.isArray(payload.matches) ? payload.matches : []) {
+        if (typeof match?.word !== 'string' || !match.word.trim() || !isLanguageMatch(match.language, lang)) continue;
+        words.add(match.word.trim().toLocaleLowerCase());
+      }
+      words.forEach((word) => counts.set(word, (counts.get(word) || 0) + 1));
+    }
+    return false;
+  }, { withPayload: { exclude: ['transcript'] } });
+  return [...counts].map(([word, clips]) => ({ word, clips }));
 }
 
 async function getCachedFallback(word, lang, matcher, bannedIds) {

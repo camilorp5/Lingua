@@ -180,54 +180,59 @@ export default function VaultView({
       )}
 
       {/* Palabras con videos ya en caché: se ofrecen sin seleccionar y sin guardarlas en la bóveda. */}
-      {(availableWords.length > 0 || isLoadingAvailable || availableError) && (
-        <section className="flex flex-col gap-3 border-t border-slate-800 pt-4">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-black text-white">Palabras disponibles</h3>
-              <p className="text-xs text-slate-400">
-                {isLoadingAvailable
-                  ? 'Cargando…'
-                  : `${selectedAvailableCount} de ${availableWords.length} seleccionadas · ya tienen videos`}
-              </p>
-            </div>
-            {availableWords.length > 0 && (
+      <section className="flex flex-col gap-3 border-t border-slate-800 pt-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-black text-white">Palabras disponibles</h3>
+            <p className="text-xs text-slate-400">
+              {isLoadingAvailable
+                ? 'Cargando…'
+                : `${selectedAvailableCount} de ${availableWords.length} seleccionadas · ya tienen videos`}
+            </p>
+          </div>
+          {availableWords.length > 0 && (
+            <button
+              type="button"
+              onClick={toggleSelectAllAvailable}
+              aria-pressed={allAvailableSelected}
+              className="shrink-0 rounded-xl border border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-200 transition-colors hover:border-amber-400 hover:text-amber-300"
+            >
+              {allAvailableSelected ? '✕ Quitar selección' : '☑️ Seleccionar todas'}
+            </button>
+          )}
+        </div>
+        {availableError && <p className="text-xs text-rose-300">{availableError}</p>}
+        {!isLoadingAvailable && !availableError && availableWords.length === 0 && (
+          <p className="text-xs text-slate-500">
+            {cachedWords.length > 0
+              ? 'Todas las palabras con videos ya están en tu bóveda.'
+              : 'Todavía no hay palabras con videos guardados en este idioma.'}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {availableWords.map((item) => {
+            const selected = isSelected(item.word);
+            return (
               <button
+                key={item.word}
                 type="button"
-                onClick={toggleSelectAllAvailable}
-                aria-pressed={allAvailableSelected}
-                className="shrink-0 rounded-xl border border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-200 transition-colors hover:border-amber-400 hover:text-amber-300"
+                onClick={() => toggleSelectedWord(item.word)}
+                aria-pressed={selected}
+                title={`${item.clips} videos`}
+                className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-bold transition-colors ${
+                  selected
+                    ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                    : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-500'
+                }`}
               >
-                {allAvailableSelected ? '✕ Quitar selección' : '☑️ Seleccionar todas'}
+                <span>{selected ? '✓' : '＋'}</span>
+                <span>{item.word}</span>
+                <span className="text-[10px] font-normal text-slate-400">🎬 {item.clips}</span>
               </button>
-            )}
-          </div>
-          {availableError && <p className="text-xs text-rose-300">{availableError}</p>}
-          <div className="flex flex-wrap gap-2">
-            {availableWords.map((item) => {
-              const selected = isSelected(item.word);
-              return (
-                <button
-                  key={item.word}
-                  type="button"
-                  onClick={() => toggleSelectedWord(item.word)}
-                  aria-pressed={selected}
-                  title={`${item.clips} videos`}
-                  className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-bold transition-colors ${
-                    selected
-                      ? 'border-amber-400 bg-amber-400/15 text-amber-300'
-                      : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-500'
-                  }`}
-                >
-                  <span>{selected ? '✓' : '＋'}</span>
-                  <span>{item.word}</span>
-                  <span className="text-[10px] font-normal text-slate-400">🎬 {item.clips}</span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
+            );
+          })}
+        </div>
+      </section>
       <button
         type="button"
         onClick={() => onSearchAndMix(targetLang, selectedWords)}
