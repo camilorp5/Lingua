@@ -278,6 +278,36 @@ export const LANGUAGE_NAMES = {
 };
 
 /**
+ * Traduce los subtítulos de un clip línea por línea. Devuelve una lista con una traducción por
+ * línea, en el mismo orden (la longitud se comprueba en subtitleTranslation.js).
+ */
+export async function translateSubtitleLines({ lines, from, to }) {
+  const fromName = LANGUAGE_NAMES[from] || from;
+  const toName = LANGUAGE_NAMES[to] || to;
+  const result = await generateJson(
+    `You translate video subtitles for someone learning ${fromName}.
+Translate each numbered subtitle line from ${fromName} into ${toName}.
+
+Rules:
+- Return exactly ${lines.length} translations, in the same order: translation N corresponds to line N. Never merge, split, skip or reorder lines.
+- The lines are consecutive fragments of the same speech and a sentence may continue on the next line. Use the other lines as context, but translate only the words of each line, so that reading the translations in order gives the full meaning.
+- Natural, everyday ${toName}, faithful to the meaning. Keep it about as short as the original.
+- Subtitles may be automatic and contain errors: translate the most likely intended meaning. Keep names, and sound tags such as [Music], untranslated or adapted naturally.
+- No notes, no numbering, no quotes, no text in ${fromName}.
+
+Lines:
+${lines.map((line, index) => `${index + 1}. ${line}`).join('\n')}`,
+    {
+      type: 'object',
+      properties: { translations: { type: 'array', items: { type: 'string' } } },
+      required: ['translations']
+    },
+    { temperature: 0.2, schemaName: 'subtitle_translations' }
+  );
+  return result.translations;
+}
+
+/**
  * Clasifica la palabra y devuelve sus formas flexivas más frecuentes (sin validar).
  * La validación y el límite de 3 se aplican en wordVariants.js.
  */

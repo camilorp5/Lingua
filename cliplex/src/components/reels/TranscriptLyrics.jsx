@@ -36,6 +36,9 @@ export default function TranscriptLyrics({
   activeIndex,
   translation,
   hideTranslation,
+  // Traducción línea por línea (botón "Traducir"): lineTranslations[i] corresponde a lines[i].
+  lineTranslations,
+  lineTranslationStatus = 'idle',
   onSeekLine,
   onWordTap,
 }) {
@@ -104,6 +107,18 @@ export default function TranscriptLyrics({
           );
         })}
       </div>
+      {/* Traducción de la línea actual: más pequeña y con menos grosor que el original. */}
+      {lineTranslationStatus !== 'idle' && (
+        <p
+          aria-live="polite"
+          className={`border-t border-slate-800/60 px-3 py-1.5 text-center text-[0.9rem] font-normal leading-snug ${
+            lineTranslations?.[lineIndex] ? 'text-slate-200' : 'text-slate-500'
+          }`}
+        >
+          {lineTranslations?.[lineIndex]
+            || (lineTranslationStatus === 'error' ? 'No se pudo traducir este subtítulo.' : 'Traduciendo…')}
+        </p>
+      )}
       {!hideTranslation && translation && (
         <p className="border-t border-slate-800/60 px-3 py-1.5 text-center text-[0.825rem] italic text-slate-300">
           {translation}

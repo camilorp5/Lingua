@@ -68,7 +68,7 @@ cliplex/
 3. Fill in `.env`. Every variable is described in `.env.example`:
    - `YOUTUBE_API_KEY`: YouTube Data API (search).
    - `QDRANT_URL`, `QDRANT_API_KEY` and optionally `QDRANT_COLLECTION` (default `youtube-transcripts`): where transcripts are stored.
-   - `GROQ_API_KEY` and optionally `GROQ_MODEL` (default `llama-3.3-70b-versatile`). Groq finds inflected forms of searched words and writes flashcard content. Without a key, searches match the exact word only and flashcards stay empty.
+   - `GROQ_API_KEY` and optionally `GROQ_MODEL` (default `llama-3.3-70b-versatile`). Groq finds inflected forms of searched words, writes flashcard content and translates subtitles (the "Traducir" button on each video, `POST /api/translate-lines`). Without a key, searches match the exact word only, flashcards stay empty and subtitles are not translated.
    - `ADMIN_TOKEN` and `CLIPLEX_ADMIN_URLS`: let the scripts clear the search cache of running servers (see [Caches](#caches)).
 4. Start the API and the frontend in two terminals:
 

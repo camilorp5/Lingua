@@ -209,6 +209,37 @@ export async function blockClip({ profileId, word, targetLang, videoId }) {
   return data;
 }
 
+// Traducciones ya pedidas en esta sesión (y peticiones en curso), por idiomas y texto.
+const lineTranslationRequests = new Map();
+
+/**
+ * Traduce los subtítulos de un clip al idioma `to`: una traducción por línea, en el mismo orden.
+ * La misma lista de líneas solo se pide al servidor una vez por sesión.
+ */
+export function fetchLineTranslations({ lines, from, to }) {
+  const key = `${from}:${to}:${lines.join('\n')}`;
+  let request = lineTranslationRequests.get(key);
+  if (!request) {
+    request = (async () => {
+      const res = await fetch(`${API_BASE_URL}/api/translate-lines`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lines, from, to }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || `Error HTTP ${res.status}`);
+      if (!Array.isArray(data?.translations) || data.translations.length !== lines.length) {
+        throw new Error('Respuesta de traducción inválida.');
+      }
+      return data.translations;
+    })();
+    lineTranslationRequests.set(key, request);
+    // Si falla no se recuerda, para poder reintentar.
+    request.catch(() => lineTranslationRequests.delete(key));
+  }
+  return request;
+}
+
 /** IDs de los videos eliminados para todos (lista global del servidor). */
 export async function fetchBannedVideoIds({ signal } = {}) {
   const res = await fetch(`${API_BASE_URL}/api/clips/banned`, { signal, cache: 'no-store' });

@@ -583,6 +583,7 @@ export default function App() {
                   isSaved={currentWord ? isWordInVault(currentWord.word, targetLang) : false}
                   hideTranslation={hideTranslation}
                   uiLang={uiLang}
+                  targetLang={targetLang}
                   translations={translations}
                   onSetPlaybackSpeed={setPlaybackSpeed}
                   onPlaySentence={(sentence) => playClipAudio(sentence)}

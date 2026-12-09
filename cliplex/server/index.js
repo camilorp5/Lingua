@@ -9,6 +9,7 @@ import { logYouTubeNetworkConfig } from './services/youtubeNetwork.js';
 import { resolveAppLanguage } from './services/languagePolicy.js';
 import { FLASHCARD_LANGUAGES, getFlashcardContent, isValidFlashcardWord } from './services/flashcardContent.js';
 import { isGroqConfigured } from './services/groqService.js';
+import { TRANSLATION_LANGUAGES, getLineTranslations, normalizeTranslationLines } from './services/subtitleTranslation.js';
 import {
   AUDIO_CONTENT_TYPES,
   PRONUNCIATION_LANGUAGES,
@@ -385,6 +386,33 @@ app.get('/api/flashcard-content', async (req, res) => {
     console.error('[Server] Error en /api/flashcard-content:', err?.message || err);
     if (err?.retryAfterMs) res.set('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
     return res.status(status).json({ error: 'No se pudo generar el contenido de la tarjeta.' });
+  }
+});
+
+// Traducción de los subtítulos de un clip: una traducción por línea, en el mismo orden.
+app.post('/api/translate-lines', async (req, res) => {
+  const from = resolveAppLanguage(req.body?.from ?? '');
+  const to = resolveAppLanguage(req.body?.to ?? '');
+  if (!TRANSLATION_LANGUAGES.includes(from) || !TRANSLATION_LANGUAGES.includes(to)) {
+    return res.status(400).json({ error: 'Idioma no soportado' });
+  }
+  const lines = normalizeTranslationLines(req.body?.lines);
+  if (!lines) {
+    return res.status(400).json({ error: 'Lista de subtítulos inválida' });
+  }
+  // Mismo idioma: no hay nada que traducir.
+  if (from === to) return res.json({ translations: lines });
+  if (!isGroqConfigured()) {
+    return res.status(503).json({ error: 'Groq no está configurado (GROQ_API_KEY).' });
+  }
+
+  try {
+    return res.json({ translations: await getLineTranslations({ lines, from, to }) });
+  } catch (err) {
+    const status = [429, 503, 504].includes(err?.status) ? err.status : 502;
+    console.error('[Server] Error en /api/translate-lines:', err?.message || err);
+    if (err?.retryAfterMs) res.set('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
+    return res.status(status).json({ error: 'No se pudieron traducir los subtítulos.' });
   }
 });
 

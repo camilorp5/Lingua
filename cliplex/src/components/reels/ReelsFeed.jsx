@@ -16,6 +16,7 @@ export default function ReelsFeed({
   activeProfileId,
   isLoading,
   uiLang,
+  targetLang,
   hideTranslation,
   isSaved,
   playbackSpeed,
@@ -118,6 +119,7 @@ export default function ReelsFeed({
             isActive={index === activeIndex}
             shouldMountPlayer={index === activeIndex && index === playerIndex}
             uiLang={uiLang}
+            sourceLang={item.feedLang || targetLang}
             hideTranslation={hideTranslation}
             isSaved={isSaved}
             playbackSpeed={playbackSpeed}

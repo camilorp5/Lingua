@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import YouTube from 'react-youtube';
 import TranscriptLyrics from './TranscriptLyrics.jsx';
+import useFitMode from '../../hooks/useFitMode.js';
+import { useLineTranslations, useSubtitleTranslationToggle } from '../../hooks/useSubtitleTranslation.js';
 
 // Margen para resaltar la línea un poco antes de que se escuche (el reloj del iframe llega con retraso).
 const LINE_LEAD_SEC = 0.2;
@@ -51,13 +53,6 @@ function getRenderScale(videoHeight) {
   return Math.min(MAX_RENDER_SCALE, Math.max(1, Math.round(scale * 100) / 100));
 }
 
-// En computador (puntero fino con hover) los videos se ven en horizontal por defecto;
-// en celular y tablet, en vertical. El usuario puede cambiarlo con el selector Alto/Ancho.
-function getDefaultFitMode() {
-  if (typeof window === 'undefined' || !window.matchMedia) return 'height';
-  return window.matchMedia('(hover: hover) and (pointer: fine)').matches ? 'width' : 'height';
-}
-
 function findActiveLineIndex(lines, currentTime) {
   let activeIndex = -1;
   for (let index = 0; index < lines.length; index += 1) {
@@ -82,6 +77,9 @@ export default function ReelCard({
   isActive,
   shouldMountPlayer = true,
   hideTranslation = false,
+  // Idioma del clip y de la interfaz: la traducción de subtítulos va del primero al segundo.
+  sourceLang,
+  uiLang,
   onWordTap,
   onRemove,
 }) {
@@ -94,8 +92,9 @@ export default function ReelCard({
   const [hasStartedPlaying, setHasStartedPlaying] = useState(false);
   const [playerReadyVersion, setPlayerReadyVersion] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
-  // 'height' = llena el alto y recorta horizontales | 'width' = ajusta al ancho sin recortar
-  const [fitMode, setFitMode] = useState(getDefaultFitMode);
+  // 'height' = llena el alto y recorta horizontales | 'width' = ajusta al ancho sin recortar.
+  // Compartido por todos los reels: el encuadre elegido se mantiene de un video a otro.
+  const [fitMode, setFitMode] = useFitMode();
   const [cardSize, setCardSize] = useState({ width: 0, height: 0 });
   const videoRect = getVideoRect(fitMode, cardSize.width, cardSize.height);
   const renderScale = videoRect ? getRenderScale(videoRect.height) : 1;
@@ -127,6 +126,16 @@ export default function ReelCard({
         ? [{ text: clipSentence, startSec: clipStartSec, endSec: clipEndSec }]
         : []
   ), [clipEndSec, clipLines, clipSentence, clipStartSec]);
+
+  // Traducción de los subtítulos (botón de arriba): se pide solo para el video que se está viendo.
+  const [translateSubtitles, setTranslateSubtitles] = useSubtitleTranslationToggle();
+  const canTranslate = Boolean(sourceLang && uiLang && sourceLang !== uiLang);
+  const lineTranslation = useLineTranslations({
+    active: translateSubtitles && isActive && canTranslate,
+    lines,
+    from: sourceLang,
+    to: uiLang
+  });
 
   // Sincroniza la línea resaltada con el tiempo del reproductor.
   useEffect(() => {
@@ -456,6 +465,21 @@ export default function ReelCard({
               </button>
             </div>
 
+            {/* Traducción de subtítulos: muestra la traducción bajo el subtítulo original */}
+            {canTranslate && (
+              <button
+                type="button"
+                onClick={() => setTranslateSubtitles(!translateSubtitles)}
+                aria-pressed={translateSubtitles}
+                title={translateSubtitles ? 'Ocultar la traducción de los subtítulos' : 'Mostrar la traducción bajo los subtítulos'}
+                className={`rounded-lg border border-white/10 px-2 py-1 text-[10px] font-bold backdrop-blur-md transition-colors ${
+                  translateSubtitles ? 'bg-amber-400 text-black' : 'bg-black/70 text-slate-300'
+                }`}
+              >
+                文A Traducir
+              </button>
+            )}
+
             {/* Velocidad de reproducción */}
             <div className="flex bg-black/70 p-0.5 rounded-lg border border-white/10 backdrop-blur-md">
               {[0.75, 1, 1.25].map((spd) => (
@@ -516,6 +540,8 @@ export default function ReelCard({
           activeIndex={activeLineIndex}
           translation={clip?.translation}
           hideTranslation={hideTranslation}
+          lineTranslations={lineTranslation.translations}
+          lineTranslationStatus={translateSubtitles && canTranslate ? lineTranslation.status : 'idle'}
           onSeekLine={seekToLine}
           onWordTap={onWordTap}
         />
