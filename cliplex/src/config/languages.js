@@ -5,6 +5,7 @@ export const LANGUAGES = [
   { code: 'pt', name: 'Português (Brasil)', flag: '🇧🇷', speechLang: 'pt-BR' },
   { code: 'it', name: 'Italiano', flag: '🇮🇹', speechLang: 'it-IT' },
   { code: 'de', name: 'Deutsch', flag: '🇩🇪', speechLang: 'de-DE' },
+  { code: 'fr', name: 'Français', flag: '🇫🇷', speechLang: 'fr-FR' },
   // Solo para aprender: la interfaz no está traducida al coreano.
   { code: 'ko', name: '한국어', flag: '🇰🇷', speechLang: 'ko-KR', learnOnly: true }
 ];

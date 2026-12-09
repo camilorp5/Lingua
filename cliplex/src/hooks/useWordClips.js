@@ -352,6 +352,36 @@ export const SAMPLE_DATABASE = {
       ]
     }
   ],
+  fr: [
+    {
+      word: 'dépaysement',
+      phonetic: '/de.pe.iz.mɑ̃/',
+      dictionaryMeaning: {
+        en: 'The feeling of being somewhere completely unfamiliar; a change of scenery',
+        es: 'Sensación de estar en un lugar totalmente distinto al habitual',
+        pt: 'Sensação de estar em um lugar completamente diferente do habitual',
+        it: 'Sensazione di trovarsi in un luogo del tutto diverso dal solito',
+        de: 'Das Gefühl, an einem völlig fremden Ort zu sein; Tapetenwechsel',
+        fr: 'Sensation d’être dans un lieu très différent de ses habitudes'
+      },
+      slangContext: 'Often positive: what you look for when travelling.',
+      clips: []
+    },
+    {
+      word: 'flâner',
+      phonetic: '/flɑ.ne/',
+      dictionaryMeaning: {
+        en: 'To stroll around with no particular goal',
+        es: 'Pasear sin rumbo ni prisa',
+        pt: 'Passear sem rumo e sem pressa',
+        it: 'Passeggiare senza meta né fretta',
+        de: 'Ziellos und ohne Eile umherschlendern',
+        fr: 'Se promener sans but précis, en prenant son temps'
+      },
+      slangContext: 'Very Parisian idea: wandering the streets just to enjoy them.',
+      clips: []
+    }
+  ],
   ko: [
     {
       word: '안녕하세요',

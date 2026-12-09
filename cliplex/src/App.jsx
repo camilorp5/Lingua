@@ -39,6 +39,7 @@ const PRACTICE_EXAMPLES = {
   pt: (word) => `Hoje ouvi “${word}” em uma conversa.`,
   it: (word) => `Oggi ho sentito “${word}” in una conversazione.`,
   de: (word) => `Heute habe ich „${word}“ in einem Gespräch gehört.`,
+  fr: (word) => `Aujourd’hui, j’ai entendu « ${word} » dans une conversation.`,
   ko: (word) => `오늘 대화에서 “${word}”라는 말을 들었어요.`
 };
 

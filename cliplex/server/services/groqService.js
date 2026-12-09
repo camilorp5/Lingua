@@ -274,6 +274,7 @@ export const LANGUAGE_NAMES = {
   pt: 'Brazilian Portuguese (pt-BR)',
   it: 'Italian',
   de: 'German',
+  fr: 'French',
   ko: 'Korean'
 };
 

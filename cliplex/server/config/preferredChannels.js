@@ -12,6 +12,7 @@ export const PREFERRED_CHANNELS = {
   es: [],
   it: [],
   de: [],
+  fr: [],
   ko: []
 };
 
