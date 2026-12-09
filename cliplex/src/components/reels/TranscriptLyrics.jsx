@@ -1,7 +1,10 @@
+import { tokenMatchesForm } from '../../../shared/hangul.js';
+
 function normalizeWord(value) {
   return (value || '')
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
+    .normalize('NFC')
     .toLocaleLowerCase();
 }
 
@@ -9,10 +12,7 @@ function normalizeWord(value) {
 function isKeywordMatch(word, forms) {
   const left = normalizeWord(word);
   if (!left) return false;
-  return forms.some((form) => {
-    const right = normalizeWord(form);
-    return Boolean(right) && (left === right || left === `${right}s`);
-  });
+  return forms.some((form) => tokenMatchesForm(left, normalizeWord(form)));
 }
 
 function stripPunctuation(word) {

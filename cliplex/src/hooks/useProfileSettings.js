@@ -116,6 +116,7 @@ export default function useProfileSettings() {
       profiles: [...current.profiles, profile],
       activeProfileId: profile.id
     }));
+    return profile.id;
   }, []);
 
   const selectProfile = useCallback((profileId) => {

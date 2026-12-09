@@ -1,6 +1,7 @@
 // Evaluación semanal: horario, generación de preguntas, corrección y clasificación de palabras.
 // Funciones puras (sin React ni almacenamiento), para poder probarlas con `node --test`.
 import { getCardContent, getWordKey } from './flashcards.js';
+import { containsHangul } from '../../shared/hangul.js';
 
 export const EVALUATION_DURATION_MS = 10 * 60 * 1000;
 // Una palabra en verde descansa (sin videos, flashcards ni prueba) durante este tiempo.
@@ -199,7 +200,9 @@ function escapeRegExp(value) {
 /** Frase con la palabra tapada, o null si la frase no la contiene tal cual. */
 export function createBlank(sentence, word) {
   if (!sentence || !word) return null;
-  const pattern = new RegExp(`(^|[^\\p{L}\\p{N}])(${escapeRegExp(word.trim())})(?=[^\\p{L}\\p{N}]|$)`, 'iu');
+  // Coreano: la palabra lleva partículas pegadas ("사랑을"); se tapa solo la palabra.
+  const tail = containsHangul(word) ? '' : '(?=[^\\p{L}\\p{N}]|$)';
+  const pattern = new RegExp(`(^|[^\\p{L}\\p{N}])(${escapeRegExp(word.trim())})${tail}`, 'iu');
   const match = sentence.match(pattern);
   if (!match) return null;
   const start = match.index + match[1].length;

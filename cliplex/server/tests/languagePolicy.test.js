@@ -22,3 +22,18 @@ test('sin idiomas declarados se acepta; otros idiomas no cambian', () => {
   assert.equal(isDeclaredLanguageAccepted(['en-US', 'en-GB'], 'en'), true);
   assert.equal(isDeclaredLanguageAccepted(['es'], 'en'), false);
 });
+
+test('coreano: la palabra coincide aunque lleve partículas pegadas, sin partir sílabas', async () => {
+  const { createFormsRegex } = await import('../services/youtubeService.js');
+  const normalize = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').normalize('NFC');
+  const sarang = createFormsRegex(['사랑']);
+  assert.equal(sarang.test(normalize('저는 사랑을 믿어요')), true);
+  assert.equal(sarang.test(normalize('사랑')), true);
+  assert.equal(sarang.test(normalize('첫사랑 이야기')), false);
+  // "가" no debe coincidir con "각" (misma sílaba inicial con consonante final).
+  assert.equal(createFormsRegex(['가족']).test(normalize('각족')), false);
+  // Los demás idiomas siguen exigiendo la palabra completa.
+  const casa = createFormsRegex(['casa']);
+  assert.equal(casa.test('minhas casas'), true);
+  assert.equal(casa.test('casamento'), false);
+});

@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { fetchTranscript as fetchTranscriptFromLibrary } from 'youtube-transcript';
 import { cleanTranscriptText } from '../../shared/transcriptText.js';
+import { containsHangul } from '../../shared/hangul.js';
 import { getYtDlpNetworkArgs, youtubeFetch } from './youtubeNetwork.js';
 import {
   getSearchRegionCode,
@@ -65,8 +66,9 @@ function isNativeVideo(snippet, lang) {
   return isDeclaredLanguageAccepted([snippet?.defaultLanguage, snippet?.defaultAudioLanguage], lang);
 }
 
+// Sin tildes. Se vuelve a componer (NFC) para que las sílabas coreanas queden enteras.
 function normalizeSearchText(value) {
-  return value.normalize('NFD').replace(/\p{Diacritic}/gu, '');
+  return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').normalize('NFC');
 }
 
 function normalizeWord(value) {
@@ -83,11 +85,16 @@ function areWordVariantsEquivalent(left, right) {
 
 // Coincidencia de palabra completa sin recortar raíces: la forma tal cual o con una -s final.
 // (Antes se quitaba la -s final, lo que hacía coincidir "is" con "i" o "mas" con "ma".)
-function createFormsRegex(forms) {
+// Coreano (hangul): la forma al inicio de una palabra, con cualquier partícula o terminación
+// pegada detrás ("사랑" coincide con "사랑을"), porque casi nunca aparece sola.
+export function createFormsRegex(forms) {
   const alternatives = [...new Set(forms.map((form) => normalizeWord(form.trim())).filter(Boolean))]
-    .map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'))
-    .sort((left, right) => right.length - left.length);
-  return new RegExp(`(?<![\\p{L}\\p{N}_])(?:${alternatives.join('|')})s?(?![\\p{L}\\p{N}_])`, 'iu');
+    .sort((left, right) => right.length - left.length)
+    .map((form) => {
+      const escaped = form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+      return containsHangul(form) ? escaped : `${escaped}s?(?![\\p{L}\\p{N}_])`;
+    });
+  return new RegExp(`(?<![\\p{L}\\p{N}_])(?:${alternatives.join('|')})`, 'iu');
 }
 
 /**

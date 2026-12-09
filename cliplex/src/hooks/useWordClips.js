@@ -351,6 +351,34 @@ export const SAMPLE_DATABASE = {
         }
       ]
     }
+  ],
+  ko: [
+    {
+      word: '안녕하세요',
+      phonetic: 'annyeonghaseyo',
+      dictionaryMeaning: {
+        en: 'Hello (polite greeting)',
+        es: 'Hola (saludo formal)',
+        pt: 'Olá (cumprimento formal)',
+        it: 'Salve (saluto formale)',
+        de: 'Hallo (höfliche Begrüßung)'
+      },
+      slangContext: 'The standard polite greeting, at any time of day.',
+      clips: []
+    },
+    {
+      word: '감사합니다',
+      phonetic: 'gamsahamnida',
+      dictionaryMeaning: {
+        en: 'Thank you (formal)',
+        es: 'Gracias (formal)',
+        pt: 'Obrigado (formal)',
+        it: 'Grazie (formale)',
+        de: 'Danke (förmlich)'
+      },
+      slangContext: 'Formal thanks; 고마워요 is the softer everyday version.',
+      clips: []
+    }
   ]
 };
 

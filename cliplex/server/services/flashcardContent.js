@@ -5,7 +5,7 @@ import { generateFlashcardContent } from './groqService.js';
 
 export const MAX_MEANING_LENGTH = 200;
 export const MAX_EXAMPLE_LENGTH = 150;
-export const FLASHCARD_LANGUAGES = ['en', 'es', 'pt', 'it', 'de'];
+export const FLASHCARD_LANGUAGES = ['en', 'es', 'pt', 'it', 'de', 'ko'];
 const MAX_WORD_LENGTH = 80;
 const CACHE_NAMESPACE = 'flashcards';
 // Cambiar la versión invalida el contenido guardado (por ejemplo, si cambia el prompt).

@@ -273,7 +273,8 @@ export const LANGUAGE_NAMES = {
   es: 'Spanish',
   pt: 'Brazilian Portuguese (pt-BR)',
   it: 'Italian',
-  de: 'German'
+  de: 'German',
+  ko: 'Korean'
 };
 
 /**

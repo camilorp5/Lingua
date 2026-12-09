@@ -7,11 +7,12 @@
 //
 // Después de cambiar esta lista, vuelve a ejecutar `npm run cache-channels`.
 export const PREFERRED_CHANNELS = {
-  pt: ['@portadosfundos', '@canalgnt', '@BBCNewsBrasil', '@g1globo'],
+  pt: ['@portadosfundos', '@canalgnt', '@BBCNewsBrasil', '@g1globo', '@VogalizandoaHistória'],
   en: ['@BBCNews', '@TomScottGo', '@DWDocumentary'],
   es: [],
   it: [],
-  de: []
+  de: [],
+  ko: []
 };
 
 export const VIDEOS_PER_CHANNEL = 10;

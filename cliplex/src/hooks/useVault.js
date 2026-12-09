@@ -1,9 +1,32 @@
 import { useCallback, useEffect, useState } from 'react';
+import { STARTER_WORDS } from '../config/starterWords.js';
 
 const STORAGE_KEY = 'clipLex_vaults_by_profile';
 const LANGUAGE_STORAGE_KEY = 'clipLex_vault_by_language';
 const LEGACY_STORAGE_KEY = 'clipLex_vault';
 const EMPTY_VAULTS = {};
+// Idiomas cuyas palabras iniciales ya se añadieron a cada perfil: { [profileId]: [idioma, ...] }
+const STARTERS_STORAGE_KEY = 'clipLex_vault_starters';
+
+function readSeededLanguages() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STARTERS_STORAGE_KEY) || '{}');
+    return isPlainObject(saved) ? saved : {};
+  } catch {
+    return {};
+  }
+}
+
+function createVaultEntry(wordObj, language, now = new Date()) {
+  return {
+    ...wordObj,
+    word: wordObj.word.trim(),
+    targetLang: language,
+    savedAt: now.toISOString(),
+    srsIntervalDays: 3,
+    nextReviewDate: new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000).toISOString()
+  };
+}
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -82,6 +105,35 @@ export default function useVault(profileId, migrationProfileId = profileId) {
       active = false;
     };
   }, [vaultsByProfile]);
+
+  // Palabras básicas iniciales: se añaden una vez por perfil e idioma (detrás de las que el
+  // usuario ya tenga). Queda anotado para no volver a añadirlas si después las borra.
+  // Se llama al entrar en un perfil.
+  const seedStarterWords = useCallback((targetProfileId) => {
+    if (!targetProfileId || initialState.error) return;
+    const seeded = readSeededLanguages();
+    const done = Array.isArray(seeded[targetProfileId]) ? seeded[targetProfileId] : [];
+    const pending = Object.keys(STARTER_WORDS).filter((language) => !done.includes(language));
+    if (!pending.length) return;
+    setVaultsByProfile((current) => {
+      const profileVaults = current[targetProfileId] || EMPTY_VAULTS;
+      const nextVaults = { ...profileVaults };
+      pending.forEach((language) => {
+        const words = profileVaults[language] || [];
+        const saved = new Set(words.map((item) => item.word.toLowerCase()));
+        const starters = STARTER_WORDS[language]
+          .filter((item) => !saved.has(item.word.toLowerCase()))
+          .map((item) => createVaultEntry(item, language));
+        if (starters.length) nextVaults[language] = [...words, ...starters];
+      });
+      return { ...current, [targetProfileId]: nextVaults };
+    });
+    try {
+      localStorage.setItem(STARTERS_STORAGE_KEY, JSON.stringify({ ...seeded, [targetProfileId]: [...done, ...pending] }));
+    } catch (error) {
+      console.error('Could not save the starter words state:', error);
+    }
+  }, [initialState.error]);
 
   const toggleVault = useCallback((wordObj, language) => {
     if (!wordObj?.word) return;
@@ -209,6 +261,7 @@ export default function useVault(profileId, migrationProfileId = profileId) {
 
   return {
     vaults,
+    seedStarterWords,
     updateWordCard,
     setGeneratedCard,
     toggleVault,

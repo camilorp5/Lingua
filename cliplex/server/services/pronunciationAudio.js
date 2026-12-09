@@ -11,7 +11,7 @@ import { normalizePronunciationKey } from '../../shared/pronunciationKey.js';
 
 export { normalizePronunciationKey };
 
-export const PRONUNCIATION_LANGUAGES = ['en', 'es', 'pt', 'it', 'de'];
+export const PRONUNCIATION_LANGUAGES = ['en', 'es', 'pt', 'it', 'de', 'ko'];
 export const AUDIO_CONTENT_TYPES = {
   '.mp3': 'audio/mpeg',
   '.m4a': 'audio/mp4',

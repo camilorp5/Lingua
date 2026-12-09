@@ -1,4 +1,4 @@
-import { LANGUAGES } from '../../config/languages.js';
+import { LANGUAGES, UI_LANGUAGES } from '../../config/languages.js';
 
 export default function Header({
   targetLang,
@@ -32,7 +32,7 @@ export default function Header({
           onChange={(event) => onUiLanguageChange(event.target.value)}
           className="bg-slate-800 text-[11px] font-medium px-1.5 py-1 rounded-lg border border-slate-700 text-slate-300 focus:outline-none cursor-pointer"
         >
-          {LANGUAGES.map((language) => (
+          {UI_LANGUAGES.map((language) => (
             <option key={language.code} value={language.code}>{language.flag}</option>
           ))}
         </select>

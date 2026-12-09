@@ -12,6 +12,7 @@ import VaultView from './components/vault/VaultView.jsx';
 import EvaluationView from './components/evaluation/EvaluationView.jsx';
 import { UI_TRANSLATIONS } from './config/translations.js';
 import { LANGUAGES } from './config/languages.js';
+import { containsHangul } from '../shared/hangul.js';
 import useBlockedVideos from './hooks/useBlockedVideos.js';
 import useVault from './hooks/useVault.js';
 import useCardGeneration from './hooks/useCardGeneration.js';
@@ -37,12 +38,14 @@ const PRACTICE_EXAMPLES = {
   es: (word) => `Hoy escuché “${word}” en una conversación.`,
   pt: (word) => `Hoje ouvi “${word}” em uma conversa.`,
   it: (word) => `Oggi ho sentito “${word}” in una conversazione.`,
-  de: (word) => `Heute habe ich „${word}“ in einem Gespräch gehört.`
+  de: (word) => `Heute habe ich „${word}“ in einem Gespräch gehört.`,
+  ko: (word) => `오늘 대화에서 “${word}”라는 말을 들었어요.`
 };
 
 function normalizePracticeText(value) {
   return value.normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
+    .normalize('NFC')
     .toLocaleLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
@@ -51,8 +54,11 @@ function normalizePracticeText(value) {
 function sentenceContainsWord(sentence, word) {
   const normalizedSentence = normalizePracticeText(sentence || '');
   const normalizedWord = normalizePracticeText(word || '');
-  return Boolean(normalizedWord)
-    && ` ${normalizedSentence} `.includes(` ${normalizedWord} `);
+  if (!normalizedWord) return false;
+  // Coreano: la palabra lleva partículas pegadas ("사랑을"), basta con que empiece un token.
+  return containsHangul(normalizedWord)
+    ? ` ${normalizedSentence}`.includes(` ${normalizedWord}`)
+    : ` ${normalizedSentence} `.includes(` ${normalizedWord} `);
 }
 
 function shuffleClips(clips) {
@@ -117,6 +123,7 @@ export default function App() {
   );
   const {
     vaults,
+    seedStarterWords,
     toggleVault,
     addWord,
     removeWord,
@@ -508,6 +515,7 @@ export default function App() {
     const nextProfile = profiles.find((profile) => profile.id === profileId);
     if (!nextProfile) return;
     selectProfile(profileId);
+    seedStarterWords(profileId);
     setHasChosenProfile(true);
     setClipRemovalError('');
     const nextLanguage = nextProfile.settings.learningLanguages.includes(targetLang)
@@ -519,7 +527,7 @@ export default function App() {
   }
 
   function handleProfileCreate(name) {
-    createProfile(name);
+    seedStarterWords(createProfile(name));
     setHasChosenProfile(true);
     setClipRemovalError('');
     resetDeck();

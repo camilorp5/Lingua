@@ -2,7 +2,7 @@
 
 ClipLex is a React/Vite language-learning app with a small Express API. The API serves YouTube clips and transcripts, Groq-powered language helpers and dictionary lookups.
 
-Supported languages: `en`, `es`, `pt` (Brazilian Portuguese; `pt-BR` is accepted, `pt-PT` is not), `it`, `de`.
+Supported languages: `en`, `es`, `pt` (Brazilian Portuguese; `pt-BR` is accepted, `pt-PT` is not), `it`, `de`, `ko` (Korean; learning only, the interface is not translated). Korean words match with any particle or ending attached (`사랑` also finds `사랑을`), because they rarely appear on their own. New profiles start with a few basic Korean words in the vault (`src/config/starterWords.js`).
 
 ## Quick reference
 
