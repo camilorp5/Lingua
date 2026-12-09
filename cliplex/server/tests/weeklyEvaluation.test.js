@@ -173,3 +173,22 @@ test('feed: rojas primero, amarillas al final y con menos clips', () => {
   assert.ok(yellow.indexOf('y1') >= 3);
   assert.equal(mergeIntoFeedTail(tail, ['n1'], undefined, seeded(4)).length, 7);
 });
+
+test('palabras iniciales: cada idioma llega a 10 y no se toca el que ya las tiene', async () => {
+  const { MIN_STARTER_WORDS, STARTER_WORDS, getMissingStarterWords } = await import('../../src/config/starterWords.js');
+  const entry = (word) => ({ word });
+  for (const [language, starters] of Object.entries(STARTER_WORDS)) {
+    assert.ok(starters.length >= MIN_STARTER_WORDS, language);
+    assert.equal(new Set(starters.map((item) => item.word.toLowerCase())).size, starters.length, language);
+    assert.ok(starters.every((item) => item.phonetic && Object.keys(item.dictionaryMeaning).length >= 5), language);
+    // Bóveda vacía: todas las iniciales.
+    assert.equal(getMissingStarterWords(language, []).length, starters.length);
+  }
+  // Con 4 palabras (una de ellas inicial) se añaden 6, sin repetir.
+  const partial = [entry('Sprezzatura'), entry('ragazza'), entry('brioche'), entry('GRAZIE')];
+  const added = getMissingStarterWords('it', partial);
+  assert.equal(added.length, 6);
+  assert.equal(added.some((item) => item.word === 'grazie'), false);
+  // Con 10 o más no se añade nada.
+  assert.deepEqual(getMissingStarterWords('pt', Array.from({ length: 10 }, (_, index) => entry(`palavra${index}`))), []);
+});

@@ -71,6 +71,18 @@ function getMountedPlayer(player, isReady) {
   }
 }
 
+// Oculta los subtítulos propios de YouTube (los que se dibujan sobre el video): la app ya
+// muestra los suyos. YouTube los activa según las preferencias de la cuenta del usuario, y su
+// módulo puede cargarse tarde, así que se llama al estar listo, al reproducir y en onApiChange.
+function hideYouTubeCaptions(player) {
+  try {
+    player.unloadModule?.('captions');
+    player.unloadModule?.('cc');
+  } catch {
+    // El reproductor aún no admite la llamada: se reintenta en el siguiente evento.
+  }
+}
+
 export default function ReelCard({
   clip,
   keyword,
@@ -320,6 +332,8 @@ export default function ReelCard({
       start: Math.floor(clipStartSec),
       ...(clipEndSec ? { end: Math.ceil(clipEndSec) } : {}),
       controls: 0,
+      // 0: no forzar los subtítulos de YouTube (ver hideYouTubeCaptions).
+      cc_load_policy: 0,
       modestbranding: 1,
       rel: 0,
       playsinline: 1,
@@ -395,12 +409,19 @@ export default function ReelCard({
               iframeClassName="w-full h-full"
               onReady={(e) => {
                 playerRef.current = e.target;
+                hideYouTubeCaptions(e.target);
+                try {
+                  e.target.addEventListener?.('onApiChange', () => hideYouTubeCaptions(e.target));
+                } catch {
+                  // Sin onApiChange basta con ocultarlos al reproducir.
+                }
                 isPlayerReadyRef.current = true;
                 setIsPlayerReady(true);
                 setPlayerReadyVersion((version) => version + 1);
               }}
               onStateChange={(e) => {
                 if (!getMountedPlayer(e.target, isPlayerReadyRef.current)) return;
+                if (e.data === 1 || e.data === 3) hideYouTubeCaptions(e.target);
                 if (e.data === 1) setHasStartedPlaying(true);
                 if (e.data === 0 && isActive) {
                   e.target.seekTo(clip.startSec || 0, true);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { STARTER_WORDS } from '../config/starterWords.js';
+import { STARTER_WORDS, getMissingStarterWords } from '../config/starterWords.js';
 
 const STORAGE_KEY = 'clipLex_vaults_by_profile';
 const LANGUAGE_STORAGE_KEY = 'clipLex_vault_by_language';
@@ -106,8 +106,9 @@ export default function useVault(profileId, migrationProfileId = profileId) {
     };
   }, [vaultsByProfile]);
 
-  // Palabras básicas iniciales: se añaden una vez por perfil e idioma (detrás de las que el
-  // usuario ya tenga). Queda anotado para no volver a añadirlas si después las borra.
+  // Palabras básicas iniciales: cada idioma empieza con al menos 10 palabras. Se añaden una vez
+  // por perfil e idioma (detrás de las que el usuario ya tenga, y solo las que falten para
+  // llegar a 10). Queda anotado para no volver a añadirlas si después las borra.
   // Se llama al entrar en un perfil.
   const seedStarterWords = useCallback((targetProfileId) => {
     if (!targetProfileId || initialState.error) return;
@@ -120,9 +121,7 @@ export default function useVault(profileId, migrationProfileId = profileId) {
       const nextVaults = { ...profileVaults };
       pending.forEach((language) => {
         const words = profileVaults[language] || [];
-        const saved = new Set(words.map((item) => item.word.toLowerCase()));
-        const starters = STARTER_WORDS[language]
-          .filter((item) => !saved.has(item.word.toLowerCase()))
+        const starters = getMissingStarterWords(language, words)
           .map((item) => createVaultEntry(item, language));
         if (starters.length) nextVaults[language] = [...words, ...starters];
       });

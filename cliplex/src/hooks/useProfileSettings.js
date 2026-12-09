@@ -4,15 +4,22 @@ import { LANGUAGES } from '../config/languages.js';
 const STORAGE_KEY = 'clipLex_profiles';
 const LEGACY_STORAGE_KEY = 'clipLex_profile_settings';
 const LANGUAGE_CODES = LANGUAGES.map(({ code }) => code);
-const DEFAULT_SETTINGS = { learningLanguages: LANGUAGE_CODES };
+const DEFAULT_SETTINGS = { learningLanguages: LANGUAGE_CODES, knownLanguages: LANGUAGE_CODES };
+// Idiomas que existían antes de recordar `knownLanguages` en cada perfil.
+const ORIGINAL_LANGUAGE_CODES = ['en', 'es', 'pt', 'it', 'de'];
 
+// `knownLanguages`: idiomas que la app ya ofrecía cuando se guardó el perfil. Un idioma añadido
+// después aparece marcado la primera vez (sin volver a marcar los que el usuario desmarcó).
 function normalizeSettings(settings) {
-  const learningLanguages = Array.isArray(settings?.learningLanguages)
-    ? settings.learningLanguages.filter((code) => LANGUAGE_CODES.includes(code))
-    : DEFAULT_SETTINGS.learningLanguages;
+  if (!Array.isArray(settings?.learningLanguages)) return DEFAULT_SETTINGS;
+  const known = Array.isArray(settings.knownLanguages) ? settings.knownLanguages : ORIGINAL_LANGUAGE_CODES;
+  const selected = settings.learningLanguages.filter((code) => LANGUAGE_CODES.includes(code));
+  const added = LANGUAGE_CODES.filter((code) => !known.includes(code) && !selected.includes(code));
+  const learningLanguages = LANGUAGE_CODES.filter((code) => selected.includes(code) || added.includes(code));
 
   return {
-    learningLanguages: learningLanguages.length ? learningLanguages : DEFAULT_SETTINGS.learningLanguages
+    learningLanguages: learningLanguages.length ? learningLanguages : LANGUAGE_CODES,
+    knownLanguages: LANGUAGE_CODES
   };
 }
 
