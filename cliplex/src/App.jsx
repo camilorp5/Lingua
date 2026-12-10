@@ -663,6 +663,13 @@ export default function App() {
           )}
           {activeTab === 'friction' && (
             <FrictionView
+              vaultWords={vaultWords}
+              lang={vaultLanguage}
+              statuses={wordStatuses}
+              onPlayWordAudio={(word) => playWordAudio(word, vaultLanguage)}
+              onPlaySentenceAudio={(sentence) => playClipAudio(sentence, vaultLanguage, 0.9)}
+              onGameResult={(key, correct) => progress.recordChallenge(correct)}
+              onGoToVault={() => setActiveTab('vault')}
               word={practiceWord ? { word: practiceWord } : null}
               wordOptions={practiceWords}
               exampleSentence={exampleSentence}
