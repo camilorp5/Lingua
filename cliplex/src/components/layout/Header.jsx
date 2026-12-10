@@ -6,8 +6,12 @@ export default function Header({
   availableLanguages = LANGUAGES,
   onTargetLanguageChange,
   onUiLanguageChange,
-  title
+  title,
+  // Meta diaria y racha (useDailyProgress).
+  progress,
+  onOpenProgress
 }) {
+  const goalReached = progress && progress.todayPoints >= progress.goal;
   return (
     <header className="px-[max(clamp(0.75rem,4cqw,1rem),calc((100%_-_48rem)/2))] py-[clamp(0.375rem,1.4cqh,0.75rem)] bg-slate-900/80 backdrop-blur-md border-b border-slate-800/80 flex items-center justify-between gap-2 z-30 shrink-0">
       <div className="flex shrink-0 items-center gap-2">
@@ -16,6 +20,22 @@ export default function Header({
         </span>
       </div>
       <div className="flex min-w-0 items-center gap-2">
+        {progress && (
+          <button
+            type="button"
+            onClick={onOpenProgress}
+            title={`Meta diaria: ${progress.todayPoints}/${progress.goal} · racha de ${progress.streak} ${progress.streak === 1 ? 'día' : 'días'}`}
+            aria-label={`Progreso de hoy ${progress.todayPoints} de ${progress.goal}, racha de ${progress.streak} días`}
+            className={`flex shrink-0 items-center gap-1 rounded-lg border px-1.5 py-1 text-[11px] font-black tabular-nums ${
+              goalReached ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300' : 'border-slate-700 bg-slate-800 text-slate-200'
+            }`}
+          >
+            <span className={progress.streak ? '' : 'grayscale opacity-60'}>🔥</span>
+            {progress.streak}
+            <span className="font-bold text-slate-400">·</span>
+            {goalReached ? '✓' : `${Math.min(progress.todayPoints, progress.goal)}/${progress.goal}`}
+          </button>
+        )}
         <select
           aria-label="Language to learn"
           value={targetLang}

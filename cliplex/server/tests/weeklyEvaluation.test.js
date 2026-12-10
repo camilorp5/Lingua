@@ -7,6 +7,11 @@ import {
   createBlank,
   getActiveStatus,
   getAvailability,
+  getEvaluationDurationMs,
+  getIntervalWeeks,
+  getNextStreak,
+  getQuestionsPerWord,
+  isWordDue,
   getLatestOccurrence,
   gradeQuestion,
   isSpokenAnswerCorrect,
@@ -66,13 +71,79 @@ test('confirmar el horario a la misma hora de la ocurrencia no espera una semana
   assert.equal(getAvailability(sameDay, null, at('2026-12-05T09:00:00')).status, 'available');
 });
 
-test('las verdes descansan 3 semanas y luego vuelven', () => {
+test('el intervalo crece con la racha de semanas en verde', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 20].map(getIntervalWeeks), [1, 1, 1, 2, 3, 4, 6, 8, 12, 12]);
+  assert.equal(getNextStreak(4, 'green'), 5);
+  assert.equal(getNextStreak(6, 'yellow'), 2, 'amarillo: vuelve a semanal, a un verde de espaciarse');
+  assert.equal(getNextStreak(1, 'yellow'), 1);
+  assert.equal(getNextStreak(6, 'red'), 0);
+  assert.equal(getNextStreak(undefined, 'green'), 1);
+});
+
+// Simula una prueba por semana (lunes 10:00) y devuelve en qué semanas se evaluó la palabra.
+function simulateWeeks(statusForWeek, weeks) {
+  const firstMonday = at('2026-12-07T10:00:00');
+  const evaluatedWeeks = [];
+  let results = {};
+  for (let week = 0; week < weeks; week += 1) {
+    const weekStart = firstMonday + week * 7 * DAY;
+    // La prueba se hace el jueves de esa semana.
+    const takenAt = weekStart + 3 * DAY;
+    const due = selectEvaluationWords([word('chapéu')], results, takenAt).length === 1;
+    if (!due) continue;
+    evaluatedWeeks.push(week + 1);
+    const status = statusForWeek(week + 1);
+    const stored = toStoredWordResults({ 'chapéu': { status, ratio: status === 'green' ? 1 : 0 } }, takenAt, { previous: results, weekStart });
+    results = { ...results, ...stored };
+  }
+  return { evaluatedWeeks, results };
+}
+
+test('chapéu: semanal hasta 3 verdes seguidos, luego cada 2, 3, 4… semanas', () => {
+  const { evaluatedWeeks } = simulateWeeks(() => 'green', 30);
+  // 1, 2, 3 semanales → +2 → +3 → +4 → +6 → +8
+  assert.deepEqual(evaluatedWeeks, [1, 2, 3, 5, 8, 12, 18, 26]);
+});
+
+test('un amarillo la devuelve a la prueba semanal y un rojo reinicia la racha', () => {
+  const yellowAtWeek8 = simulateWeeks((week) => (week === 8 ? 'yellow' : 'green'), 16);
+  // Tras el amarillo de la semana 8 (racha 5 → 2): semana 9 semanal, verde → racha 3 → cada 2.
+  assert.deepEqual(yellowAtWeek8.evaluatedWeeks, [1, 2, 3, 5, 8, 9, 11, 14]);
+
+  const redAtWeek5 = simulateWeeks((week) => (week === 5 ? 'red' : 'green'), 12);
+  assert.deepEqual(redAtWeek5.evaluatedWeeks, [1, 2, 3, 5, 6, 7, 8, 10]);
+});
+
+test('las verdes descansan (sin feed) hasta su próxima prueba', () => {
+  const monday = at('2026-12-07T10:00:00');
+  const stored = toStoredWordResults({ casa: { status: 'green', ratio: 1 } }, monday, { previous: { casa: { streak: 2 } }, weekStart: monday }).casa;
+  assert.equal(stored.streak, 3);
+  assert.equal(stored.intervalWeeks, 2);
+  assert.equal(getActiveStatus(stored, monday + 7 * DAY), 'green');
+  assert.equal(getActiveStatus(stored, monday + 14 * DAY), null);
+  assert.equal(getActiveStatus({ status: 'red' }, monday), 'red');
+  assert.equal(getActiveStatus(undefined, monday), null);
+});
+
+test('resultados antiguos (con restUntil) siguen funcionando', () => {
   const now = at('2026-12-07T10:00:00');
-  const stored = toStoredWordResults({ casa: { status: 'green', ratio: 1 } }, now).casa;
-  assert.equal(getActiveStatus(stored, now + 20 * DAY), 'green');
-  assert.equal(getActiveStatus(stored, now + 22 * DAY), null);
-  assert.equal(getActiveStatus({ status: 'red' }, now), 'red');
-  assert.equal(getActiveStatus(undefined, now), null);
+  assert.equal(isWordDue({ status: 'green', restUntil: new Date(now + DAY).toISOString() }, now), false);
+  assert.equal(isWordDue({ status: 'green', restUntil: new Date(now - DAY).toISOString() }, now), true);
+  assert.equal(isWordDue({ status: 'yellow', evaluatedAt: new Date(now - 7 * DAY).toISOString() }, now), true);
+});
+
+test('evalúa todas las palabras que tocan, sin tope, y ajusta preguntas y duración', () => {
+  const now = at('2026-12-07T10:00:00');
+  const words = Array.from({ length: 40 }, (_, index) => word(`palabra${index}`, `significado ${index}`));
+  assert.equal(selectEvaluationWords(words, {}, now).length, 40);
+  assert.equal(getQuestionsPerWord(10), 2);
+  assert.equal(getQuestionsPerWord(40), 1);
+  const questions = buildEvaluationQuestions(words, { random: seeded(5) });
+  const covered = new Set(questions.flatMap((question) => question.wordKeys));
+  assert.equal(covered.size, 40, 'todas las palabras tienen al menos una pregunta');
+  assert.equal(getEvaluationDurationMs(5), 10 * 60 * 1000, 'mínimo 10 minutos');
+  assert.equal(getEvaluationDurationMs(40), 20 * 60 * 1000);
+  assert.equal(getEvaluationDurationMs(500), 45 * 60 * 1000, 'máximo 45 minutos');
 });
 
 test('la prueba omite verdes en descanso y prioriza rojas', () => {

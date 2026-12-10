@@ -153,7 +153,7 @@ async function requestWordClips({
         endpoint,
         body: data,
       });
-      throw new Error(data?.error || `Error HTTP ${res.status}`);
+      throw Object.assign(new Error(data?.error || `Error HTTP ${res.status}`), { status: res.status });
     }
 
     const clips = (Array.isArray(data)

@@ -20,15 +20,21 @@ import useProfileSettings from './hooks/useProfileSettings.js';
 import useLastSession, { readLastSession } from './hooks/useLastSession.js';
 import useWordClips from './hooks/useWordClips.js';
 import useWeeklyEvaluation from './hooks/useWeeklyEvaluation.js';
-import { limitClipsForStatus, mergeIntoFeedTail, sortByFeedPriority } from './utils/weeklyEvaluation.js';
+import { limitClipsForStatus, sortByFeedPriority } from './utils/weeklyEvaluation.js';
+import { bringWordCloser, interleaveByWord } from './utils/feedMix.js';
+import useDailyProgress from './hooks/useDailyProgress.js';
 import { blockClip, evaluateSentence, fetchWordClips, importVideo, reportClipSubtitles } from './services/apiClient.js';
 import { playLocalPronunciation, preloadPronunciations, stopPronunciation } from './services/pronunciationAudio.js';
 
 const EMPTY_VAULT = [];
 const EMPTY_STATUSES = {};
 // Feed de la bóveda: al empezar se cargan estas palabras (una tras otra, la primera se ve en
-// cuanto llega); el resto se pide de una en una conforme el usuario se acerca al final.
+// cuanto llega); el resto se sigue cargando en segundo plano, de una en una, y se intercala
+// por rondas (ver interleaveByWord) para que todas las palabras elegidas salgan pronto.
 const FEED_INITIAL_WORDS = 2;
+// Los avisos de error del feed se ocultan solos pasado este tiempo.
+const NOTICE_TIMEOUT_MS = 8000;
+const FEED_RETRY_DELAY_MS = 5 * 60 * 1000;
 
 function getClipKey(clip) {
   return `${clip.videoId}:${clip.startSec || 0}`;
@@ -91,7 +97,10 @@ export default function App() {
   ));
   const [mixedClips, setMixedClips] = useState([]);
   const [isSearchingVault, setIsSearchingVault] = useState(false);
+  // Carga en segundo plano del resto de palabras del feed: { loaded, total }.
+  const [feedLoadProgress, setFeedLoadProgress] = useState(null);
   const [vaultSearchError, setVaultSearchError] = useState('');
+  const [dismissedNotice, setDismissedNotice] = useState('');
   const autoSearchedVaultWords = useRef(new Set());
   // Palabras pendientes del feed mezclado. `generation` cambia al reiniciar el feed (perfil,
   // idioma), para descartar respuestas que lleguen tarde.
@@ -156,6 +165,8 @@ export default function App() {
     Object.keys(wordStatuses).filter((key) => wordStatuses[key] === 'green')
   ), [wordStatuses]);
   const translations = UI_TRANSLATIONS[uiLang] || UI_TRANSLATIONS.es;
+  const learningSettings = profileSettings.learning;
+  const progress = useDailyProgress(activeProfileId, learningSettings.dailyGoal);
 
   const resetDeck = () => {
     setActiveWordIndex(0);
@@ -329,6 +340,7 @@ export default function App() {
   const resetMixedFeed = useCallback(() => {
     const queue = feedQueueRef.current;
     feedQueueRef.current = { generation: queue.generation + 1, language: null, words: [], failed: [], loading: false };
+    setFeedLoadProgress(null);
     // Al volver a este perfil o idioma, las palabras de la bóveda se encolan de nuevo
     // (salen de la caché de sesión, sin volver a pedirlas al servidor).
     autoSearchedVaultWords.current.clear();
@@ -349,7 +361,7 @@ export default function App() {
     const vocabulary = vaults[language] || [];
     const wordEntry = vocabulary.find((item) => item.word.toLowerCase() === word.toLowerCase());
     const status = statusesByLanguageRef.current[language]?.[word.toLocaleLowerCase()];
-    // Amarillas: menos clips. Rojas: todos, y colocados antes (ver mergeIntoFeedTail).
+    // Amarillas: menos clips. Rojas: todos, y colocados antes (interleaveByWord: dos por ronda).
     const wordClips = limitClipsForStatus(clips
       .filter((clip) => !isVideoBlocked(clip.videoId))
       .map((clip) => ({ ...clip, keyword: word, feedLang: language, vocabularyWord: wordEntry })), status);
@@ -360,18 +372,23 @@ export default function App() {
       const seen = new Set(current.map(getClipKey));
       const newClips = wordClips.filter((clip) => !seen.has(getClipKey(clip)));
       if (!newClips.length) return current;
-      // Se baraja solo lo que está por delante, para mezclar palabras sin mover lo ya visto.
-      return [...visibleClips, ...mergeIntoFeedTail(current.slice(prefixEnd), newClips, status)];
+      // Solo se reordena lo que está por delante (sin mover lo ya visto), intercalando por
+      // palabra: un clip de cada palabra por ronda (dos de las rojas).
+      const statuses = statusesByLanguageRef.current[language] || {};
+      return [...visibleClips, ...interleaveByWord([...current.slice(prefixEnd), ...newClips], { statuses })];
     });
     return wordClips.length;
   }, [activeProfileId, isVideoBlocked, uiLang, vaults]);
 
   // Carga las siguientes `count` palabras de la cola, de una en una (nunca varias en paralelo).
-  const loadMoreFeedWords = useCallback(async (count = 1) => {
+  // `background`: sigue cargando sin bloquear la bóveda ni mostrar «Buscando…».
+  const loadMoreFeedWords = useCallback(async (count = 1, { background = false } = {}) => {
     const queue = feedQueueRef.current;
     if (queue.loading || !queue.words.length) return;
     queue.loading = true;
-    setIsSearchingVault(true);
+    if (!background) setIsSearchingVault(true);
+    const total = queue.words.length;
+    let processed = 0;
     let loaded = 0;
     try {
       while (loaded < count && queue.words.length && feedQueueRef.current === queue) {
@@ -381,15 +398,48 @@ export default function App() {
         } catch (error) {
           if (feedQueueRef.current !== queue) break;
           console.error(`Could not load clips for "${word}":`, error);
-          queue.failed.push(word);
-          setVaultSearchError(`Sin resultados para: ${queue.failed.join(', ')}.`);
+          if (error?.status === 429) {
+            // Límite de búsquedas nuevas: se reintenta más tarde, al final de la cola.
+            queue.retryLater = [...(queue.retryLater || []), word];
+          } else {
+            queue.failed.push(word);
+            setVaultSearchError(`Sin videos para: ${queue.failed.join(', ')}.`);
+          }
         }
+        processed += 1;
+        if (background && feedQueueRef.current === queue) setFeedLoadProgress({ loaded: processed, total });
       }
     } finally {
       queue.loading = false;
-      if (feedQueueRef.current === queue) setIsSearchingVault(false);
+      if (feedQueueRef.current === queue) {
+        if (!background) setIsSearchingVault(false);
+        if (background && !queue.words.length) {
+          setFeedLoadProgress(null);
+          // Palabras frenadas por el límite de búsquedas nuevas: otro intento en unos minutos.
+          const retry = queue.retryLater || [];
+          if (retry.length) {
+            queue.retryLater = [];
+            setTimeout(() => {
+              if (feedQueueRef.current !== queue) return;
+              queue.words.push(...retry.filter((word) => !queue.words.includes(word)));
+              loadMoreFeedWordsRef.current?.(Infinity, { background: true });
+            }, FEED_RETRY_DELAY_MS);
+          }
+        }
+      }
     }
   }, [loadWordIntoFeed]);
+
+  const loadMoreFeedWordsRef = useRef(loadMoreFeedWords);
+  useEffect(() => {
+    loadMoreFeedWordsRef.current = loadMoreFeedWords;
+  }, [loadMoreFeedWords]);
+
+  // Primero unas pocas palabras (para empezar a ver videos ya) y luego todas las demás.
+  const loadFeedWords = useCallback(async () => {
+    await loadMoreFeedWords(FEED_INITIAL_WORDS);
+    await loadMoreFeedWords(Infinity, { background: true });
+  }, [loadMoreFeedWords]);
 
   // Añade palabras al feed: las elegidas en la bóveda van primero; las demás quedan en cola
   // y se cargan conforme el usuario hace scroll.
@@ -418,12 +468,20 @@ export default function App() {
       setTargetLang(language);
       setActiveTab('immersion');
     }
-    loadMoreFeedWords(FEED_INITIAL_WORDS);
-  }, [currentWordClips, loadMoreFeedWords]);
+    loadFeedWords();
+  }, [currentWordClips, loadFeedWords]);
 
   const handleFeedNearEnd = useCallback(() => {
-    loadMoreFeedWords(1);
+    loadMoreFeedWords(1, { background: true });
   }, [loadMoreFeedWords]);
+
+  // Reto respondido en el feed: cuenta para la meta diaria y, si se falló, la palabra vuelve
+  // a salir en un par de videos.
+  const { recordChallenge } = progress;
+  const handleChallengeAnswered = useCallback((challenge, correct, clipIndex) => {
+    recordChallenge(correct);
+    if (!correct) setMixedClips((current) => bringWordCloser(current, challenge.word, clipIndex, 2));
+  }, [recordChallenge]);
 
   useEffect(() => {
     const newWords = vaultWords
@@ -504,7 +562,10 @@ export default function App() {
   function reshuffleFeed() {
     activeFeedIndexRef.current = 0;
     setActiveClipIndex(0);
-    setMixedClips((current) => (current.length > 1 ? shuffleClips(current) : current));
+    // Se vuelve a intercalar por palabras (no un barajado libre, que juntaba clips de la misma).
+    setMixedClips((current) => (current.length > 1
+      ? interleaveByWord(shuffleClips(current), { statuses: statusesByLanguageRef.current[targetLang] || {} })
+      : current));
     setWordList((current) => current.map((item) => (
       item.clips?.length > 1 ? { ...item, clips: shuffleClips(item.clips) } : item
     )));
@@ -524,6 +585,14 @@ export default function App() {
     }
   }
 
+  const notice = clipRemovalError || vaultSearchError || clipsError || storageError || profileStorageError || evaluation.storageError;
+  // Los avisos se ocultan solos al rato (se pueden cerrar antes con ✕).
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setDismissedNotice(notice), NOTICE_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   const fallbackMeaning = selectedWordModal
     ? currentWord?.dictionaryMeaning?.[uiLang] || currentWord?.dictionaryMeaning?.es || ''
     : '';
@@ -542,11 +611,19 @@ export default function App() {
             setTargetLang(language);
           }}
           onUiLanguageChange={setUiLang}
+          progress={progress}
+          onOpenProgress={() => handleSelectTab('profile')}
         />
         <main className="flex-1 min-h-0 relative overflow-hidden flex flex-col bg-slate-950">
-          {(clipRemovalError || clipsError || storageError || profileStorageError || vaultSearchError || evaluation.storageError) && (
-            <p role="alert" className="absolute top-2 left-2 right-2 z-40 rounded-xl bg-rose-950/90 p-2 text-[10px] text-rose-200">
-              {clipRemovalError || vaultSearchError || clipsError || storageError || profileStorageError || evaluation.storageError}
+          {notice && notice !== dismissedNotice && (
+            <div role="alert" className="absolute top-2 left-2 right-2 z-40 flex items-start gap-2 rounded-xl bg-rose-950/90 p-2 text-[11px] text-rose-200">
+              <p className="flex-1">{notice}</p>
+              <button type="button" onClick={() => setDismissedNotice(notice)} aria-label="Cerrar aviso" className="shrink-0 px-1 font-bold text-rose-300">✕</button>
+            </div>
+          )}
+          {activeTab === 'immersion' && feedLoadProgress && feedLoadProgress.total > 1 && (
+            <p className="pointer-events-none absolute bottom-2 left-1/2 z-40 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[10px] font-bold text-slate-300 backdrop-blur">
+              Cargando palabras {feedLoadProgress.loaded}/{feedLoadProgress.total}…
             </p>
           )}
           {activeTab === 'immersion' && (
@@ -575,6 +652,13 @@ export default function App() {
               onNextClip={goToNextClip}
               onRemoveClip={handleRemoveClip}
               onReportSubtitles={handleReportSubtitles}
+              vaultWords={vaultWords}
+              challengeEvery={learningSettings.challengeEvery}
+              hideKeyword={learningSettings.hideKeyword}
+              onChallengeAnswered={handleChallengeAnswered}
+              onPlayWordAudio={(word, language) => playWordAudio(word, language || targetLang)}
+              onClipWatched={progress.recordClipWatched}
+              onGoToVault={() => setActiveTab('vault')}
             />
           )}
           {activeTab === 'friction' && (
@@ -660,6 +744,7 @@ export default function App() {
           )}
           {activeTab === 'profile' && (
             <ProfileView
+              progress={progress}
               settings={profileSettings}
               onUpdate={handleProfileSettingsUpdate}
               onOpenImport={() => handleSelectTab('import')}

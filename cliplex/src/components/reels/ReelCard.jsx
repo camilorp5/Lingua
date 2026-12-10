@@ -104,6 +104,8 @@ export default function ReelCard({
   // en silencio y queda pausado en el inicio del clip, para arrancar al instante al llegar.
   shouldMountPlayer = true,
   hideTranslation = false,
+  // Modo reto: la palabra buscada sale tapada en el subtítulo hasta que se toca.
+  hideKeyword = false,
   // Idioma del clip y de la interfaz: la traducción de subtítulos va del primero al segundo.
   sourceLang,
   uiLang,
@@ -600,6 +602,7 @@ export default function ReelCard({
           activeIndex={activeLineIndex}
           translation={clip?.translation}
           hideTranslation={hideTranslation}
+          hideKeyword={hideKeyword}
           lineTranslations={lineTranslation.translations}
           lineTranslationStatus={translateSubtitles && canTranslate ? lineTranslation.status : 'idle'}
           onSeekLine={seekToLine}

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LANGUAGES } from '../config/languages.js';
+import { CHALLENGE_FREQUENCIES, DEFAULT_CHALLENGE_EVERY } from '../utils/feedMix.js';
+import { DAILY_GOALS, DEFAULT_DAILY_GOAL } from '../utils/dailyProgress.js';
 
 // Un único perfil por dispositivo, sin pantalla de inicio de sesión: el dispositivo ES el perfil.
 // Sus datos (bóveda, repasos, evaluaciones…) viven en el localStorage de este navegador o de la
@@ -9,7 +11,28 @@ import { LANGUAGES } from '../config/languages.js';
 const STORAGE_KEY = 'clipLex_profiles';
 const LEGACY_STORAGE_KEY = 'clipLex_profile_settings';
 const LANGUAGE_CODES = LANGUAGES.map(({ code }) => code);
-const DEFAULT_SETTINGS = { learningLanguages: LANGUAGE_CODES, knownLanguages: LANGUAGE_CODES };
+// Aprendizaje activo: retos en el feed cada N videos (0 = nunca), ocultar la palabra en los
+// subtítulos para adivinarla, y meta diaria de actividad.
+export const DEFAULT_LEARNING_SETTINGS = {
+  challengeEvery: DEFAULT_CHALLENGE_EVERY,
+  hideKeyword: false,
+  dailyGoal: DEFAULT_DAILY_GOAL
+};
+const DEFAULT_SETTINGS = {
+  learningLanguages: LANGUAGE_CODES,
+  knownLanguages: LANGUAGE_CODES,
+  learning: DEFAULT_LEARNING_SETTINGS
+};
+
+function normalizeLearningSettings(learning) {
+  return {
+    challengeEvery: CHALLENGE_FREQUENCIES.includes(learning?.challengeEvery)
+      ? learning.challengeEvery
+      : DEFAULT_LEARNING_SETTINGS.challengeEvery,
+    hideKeyword: typeof learning?.hideKeyword === 'boolean' ? learning.hideKeyword : DEFAULT_LEARNING_SETTINGS.hideKeyword,
+    dailyGoal: DAILY_GOALS.includes(learning?.dailyGoal) ? learning.dailyGoal : DEFAULT_LEARNING_SETTINGS.dailyGoal
+  };
+}
 // Idiomas que existían antes de recordar `knownLanguages` en cada perfil.
 const ORIGINAL_LANGUAGE_CODES = ['en', 'es', 'pt', 'it', 'de'];
 
@@ -24,7 +47,8 @@ function normalizeSettings(settings) {
 
   return {
     learningLanguages: learningLanguages.length ? learningLanguages : LANGUAGE_CODES,
-    knownLanguages: LANGUAGE_CODES
+    knownLanguages: LANGUAGE_CODES,
+    learning: normalizeLearningSettings(settings.learning)
   };
 }
 
@@ -92,7 +116,7 @@ export default function useProfileSettings() {
   const updateSettings = useCallback((patch) => {
     setState((current) => ({
       ...current,
-      profile: { ...current.profile, settings: { ...current.profile.settings, ...patch } }
+      profile: { ...current.profile, settings: normalizeSettings({ ...current.profile.settings, ...patch }) }
     }));
   }, []);
 

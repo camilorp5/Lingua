@@ -91,10 +91,22 @@ export default function useWeeklyEvaluation(profileId, { onFinished } = {}) {
 
   const activeSession = session && session.profileId === profileId ? session : null;
 
-  const startSession = useCallback((lang, words, questions) => {
+  // `weekStart`: fecha del horario de esta semana (desde ella se cuentan los intervalos).
+  const startSession = useCallback((lang, words, questions, { weekStart, durationMs } = {}) => {
     if (!profileId || !questions.length) return;
+    const startedAt = Date.now();
     setLastResult(null);
-    setSession({ profileId, lang, words, questions, answers: {}, index: 0, startedAt: Date.now() });
+    setSession({
+      profileId,
+      lang,
+      words,
+      questions,
+      answers: {},
+      index: 0,
+      startedAt,
+      weekStart: Number.isFinite(weekStart) ? weekStart : startedAt,
+      durationMs: Number.isFinite(durationMs) ? durationMs : EVALUATION_DURATION_MS
+    });
   }, [profileId]);
 
   const answerQuestion = useCallback((questionId, value) => {
@@ -120,7 +132,10 @@ export default function useWeeklyEvaluation(profileId, { onFinished } = {}) {
     finishedSessionsRef.current.add(activeSession.startedAt);
     const finishedAt = Date.now();
     const score = scoreEvaluation(activeSession.questions, activeSession.answers, activeSession.words);
-    const { lang } = activeSession;
+    const { lang, weekStart } = activeSession;
+    const durationMs = activeSession.durationMs || EVALUATION_DURATION_MS;
+    const previous = profileData.languages?.[lang]?.words || {};
+    const stored = toStoredWordResults(score.perWord, finishedAt, { previous, weekStart });
     updateProfile((current) => {
       const languageData = current.languages?.[lang] || EMPTY_LANGUAGE;
       return {
@@ -129,13 +144,13 @@ export default function useWeeklyEvaluation(profileId, { onFinished } = {}) {
           ...current.languages,
           [lang]: {
             lastTakenAt: new Date(finishedAt).toISOString(),
-            words: { ...languageData.words, ...toStoredWordResults(score.perWord, finishedAt) },
+            words: { ...languageData.words, ...stored },
             history: [
               {
                 takenAt: new Date(finishedAt).toISOString(),
                 correct: score.correct,
                 total: score.total,
-                durationMs: Math.min(finishedAt - activeSession.startedAt, EVALUATION_DURATION_MS),
+                durationMs: Math.min(finishedAt - activeSession.startedAt, durationMs),
                 reason
               },
               ...(languageData.history || [])
@@ -144,26 +159,27 @@ export default function useWeeklyEvaluation(profileId, { onFinished } = {}) {
         }
       };
     });
-    setLastResult({ ...score, lang, reason, finishedAt });
+    setLastResult({ ...score, stored, lang, reason, finishedAt });
     setSession(null);
     setNow(finishedAt);
     onFinishedRef.current?.({ lang, reason });
-  }, [activeSession, updateProfile]);
+  }, [activeSession, profileData, updateProfile]);
 
-  // Tiempo agotado: la prueba se cierra a los 10 minutos aunque estés en otra pestaña.
+  // Tiempo agotado: la prueba se cierra al acabar su tiempo aunque estés en otra pestaña.
   const finishSessionRef = useRef(finishSession);
   useEffect(() => {
     finishSessionRef.current = finishSession;
   }, [finishSession]);
   const sessionStartedAt = activeSession?.startedAt;
+  const sessionDurationMs = activeSession?.durationMs || EVALUATION_DURATION_MS;
   useEffect(() => {
     if (!sessionStartedAt) return undefined;
     const timeout = setTimeout(
       () => finishSessionRef.current('timeout'),
-      Math.max(0, sessionStartedAt + EVALUATION_DURATION_MS - Date.now())
+      Math.max(0, sessionStartedAt + sessionDurationMs - Date.now())
     );
     return () => clearTimeout(timeout);
-  }, [sessionStartedAt]);
+  }, [sessionDurationMs, sessionStartedAt]);
 
   const dismissResult = useCallback(() => setLastResult(null), []);
 

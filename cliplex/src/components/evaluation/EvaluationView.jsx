@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import QuestionCard from './QuestionCard.jsx';
 import {
   EVALUATION_DURATION_MS,
-  GREEN_REST_DAYS,
-  MAX_EVALUATION_WORDS,
+  MASTERY_STREAK,
   QUESTION_TYPE_LABELS,
   WEEKDAYS,
   buildEvaluationQuestions,
+  describeInterval,
+  getEvaluationDurationMs,
+  getQuestionsPerWord,
   selectEvaluationWords
 } from '../../utils/weeklyEvaluation.js';
 
@@ -100,18 +102,23 @@ function StatusLegend() {
   return (
     <ul className="flex flex-col gap-1.5 text-[11px] text-slate-400">
       <li><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-emerald-400" />
-        <strong className="text-emerald-300">Verde</strong>: la dominas. Sin videos ni flashcards; vuelve a la prueba en {GREEN_REST_DAYS / 7} semanas.</li>
+        <strong className="text-emerald-300">Verde</strong>: la dominas. Sin videos ni flashcards hasta su próxima prueba.</li>
       <li><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-amber-400" />
         <strong className="text-amber-300">Amarillo</strong>: casi. Aparece menos en el feed.</li>
       <li><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-rose-500" />
         <strong className="text-rose-300">Rojo</strong>: a repasar. Aparece más en el feed.</li>
+      <li className="mt-1 text-slate-500">
+        Cada semana se evalúan todas tus palabras. Tras {MASTERY_STREAK} semanas seguidas en verde, una palabra
+        pasa a evaluarse cada 2 semanas; si sigue en verde, cada 3, 4, 6, 8 y hasta 12 semanas.
+        Un amarillo la devuelve a la prueba semanal y un rojo reinicia su racha.
+      </li>
     </ul>
   );
 }
 
 function RunningTest({ session, onAnswer, onGoTo, onFinish, onPlayWord, speechLang }) {
   const [clock, setClock] = useState(() => Date.now());
-  const remaining = session.startedAt + EVALUATION_DURATION_MS - clock;
+  const remaining = session.startedAt + (session.durationMs || EVALUATION_DURATION_MS) - clock;
 
   // Solo muestra el reloj: el cierre por tiempo agotado lo hace useWeeklyEvaluation
   // (funciona aunque esta vista no esté abierta). El tiempo no se pausa.
@@ -243,8 +250,16 @@ function Results({ result, onClose }) {
                 <span className={`h-2.5 w-2.5 rounded-full ${STATUS_STYLES[stats.status].dot}`} />
                 {stats.word}
               </span>
-              <span className={`text-xs font-bold ${STATUS_STYLES[stats.status].text}`}>
-                {stats.correct}/{stats.total} · {STATUS_STYLES[stats.status].label}
+              <span className="flex flex-col items-end">
+                <span className={`text-xs font-bold ${STATUS_STYLES[stats.status].text}`}>
+                  {stats.correct}/{stats.total} · {STATUS_STYLES[stats.status].label}
+                </span>
+                {result.stored?.[key] && (
+                  <span className="text-[10px] text-slate-500">
+                    {result.stored[key].streak > 0 ? `🔥 ${result.stored[key].streak} sem. · ` : ''}
+                    Próxima: {describeInterval(result.stored[key].intervalWeeks)}
+                  </span>
+                )}
               </span>
             </li>
           ))}
@@ -300,15 +315,22 @@ export default function EvaluationView({
   const availability = getLanguageAvailability(lang);
   const languageData = getLanguageData(lang);
   const statuses = statusesByLanguage[lang] || {};
+  // Palabras que tocan esta semana (todas las que no están descansando).
+  const dueWords = selectEvaluationWords(words, languageData.words, now, { random: () => 0 });
+  const eligibleCount = dueWords.length;
   const restingCount = words.filter((entry) => statuses[entry.word.toLocaleLowerCase()] === 'green').length;
-  const eligibleCount = Math.min(words.length - restingCount, MAX_EVALUATION_WORDS);
-
+  const estimatedMinutes = Math.round(getEvaluationDurationMs(
+    Math.max(1, eligibleCount * getQuestionsPerWord(eligibleCount))
+  ) / 60000);
 
   function start() {
     const selected = selectEvaluationWords(words, languageData.words, now);
     const canSpeak = typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
     const questions = buildEvaluationQuestions(selected, { pool: words, canSpeak });
-    evaluation.startSession(lang, selected, questions);
+    evaluation.startSession(lang, selected, questions, {
+      weekStart: availability.since,
+      durationMs: getEvaluationDurationMs(questions.length)
+    });
   }
 
   let content;
@@ -369,16 +391,16 @@ export default function EvaluationView({
           <section className={`${cardClass} items-center text-center`}>
             <span className="text-3xl">🌿</span>
             <p className="text-sm text-slate-300">
-              Todas tus palabras están en verde y descansando. Añade palabras nuevas o vuelve cuando terminen su descanso.
+              Esta semana no toca evaluar ninguna palabra: todas están dominadas y descansando. Añade palabras nuevas o vuelve la próxima semana.
             </p>
           </section>
         ) : (
           <section className={cardClass}>
             <h3 className="text-sm font-black text-white">✅ Tu prueba está disponible</h3>
             <ul className="flex flex-col gap-1 text-xs text-slate-400">
-              <li>⏱ 10 minutos · {eligibleCount} {eligibleCount === 1 ? 'palabra' : 'palabras'}</li>
+              <li>⏱ Hasta {estimatedMinutes} minutos · {eligibleCount} {eligibleCount === 1 ? 'palabra' : 'palabras'}</li>
               <li>Verdadero/falso, opción múltiple, emparejar, listening, speaking, completar frases y más.</li>
-              {restingCount > 0 && <li>🌿 {restingCount} en verde descansan esta vez.</li>}
+              {restingCount > 0 && <li>🌿 {restingCount} {restingCount === 1 ? 'dominada no toca' : 'dominadas no tocan'} esta semana.</li>}
             </ul>
             <button type="button" onClick={start} className={primaryButton}>Comenzar prueba</button>
           </section>

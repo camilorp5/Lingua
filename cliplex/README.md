@@ -309,7 +309,7 @@ The API has no accounts, so its protections focus on abuse of shared resources. 
 | Protection | Default | Env var |
 |---|---|---|
 | Any `/api` request | 240 per minute | `RATE_LIMIT_API_PER_MINUTE` |
-| Searches for words that are not cached | 20 per hour | `RATE_LIMIT_NEW_SEARCHES_PER_HOUR` |
+| Searches that need YouTube (word not cached and not enough stored clips) | 20 per hour | `RATE_LIMIT_NEW_SEARCHES_PER_HOUR` |
 | Flashcard content and subtitle translation (Groq) | 300 per hour | `RATE_LIMIT_GROQ_PER_HOUR` |
 | Newly banned videos (delete button + browser sync) | 30 per hour | `RATE_LIMIT_BANS_PER_HOUR` |
 | Subtitle reports | 30 per hour | `RATE_LIMIT_REPORTS_PER_HOUR` |

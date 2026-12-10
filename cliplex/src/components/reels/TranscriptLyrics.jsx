@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { tokenMatchesForm } from '../../../shared/hangul.js';
 
 function normalizeWord(value) {
@@ -36,12 +37,16 @@ export default function TranscriptLyrics({
   activeIndex,
   translation,
   hideTranslation,
+  // Modo reto: la palabra buscada se tapa hasta tocarla (se intenta adivinar por el audio).
+  hideKeyword = false,
   // Traducción línea por línea (botón "Traducir"): lineTranslations[i] corresponde a lines[i].
   lineTranslations,
   lineTranslationStatus = 'idle',
   onSeekLine,
   onWordTap,
 }) {
+  // Línea en la que el usuario ya destapó la palabra.
+  const [revealedLine, setRevealedLine] = useState(null);
   const sentenceContext = lines.map((line) => line.text).join(' ');
   const highlightForms = Array.isArray(keywordForms) && keywordForms.length
     ? keywordForms
@@ -51,6 +56,8 @@ export default function TranscriptLyrics({
   const line = lines[lineIndex];
   if (!line) return null;
   const words = line.text.split(/(\s+)/);
+  const lineKey = `${line.startSec}-${lineIndex}`;
+  const keywordHidden = hideKeyword && revealedLine !== lineKey;
 
   return (
     <div
@@ -91,6 +98,25 @@ export default function TranscriptLyrics({
           const word = stripPunctuation(piece);
           const isTarget = isKeywordMatch(word, highlightForms);
           const highlight = isTarget ? 'rounded bg-amber-400 px-1 font-black text-black' : '';
+
+          if (isTarget && keywordHidden) {
+            // Tapada: se ve un hueco del largo de la palabra; al tocarlo se destapa.
+            const blank = '＿'.repeat(Math.min(Math.max(word.length, 3), 8));
+            return (
+              <button
+                type="button"
+                key={wordIndex}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setRevealedLine(lineKey);
+                }}
+                title="Toca para ver la palabra"
+                className="rounded bg-amber-400/20 px-1 font-black tracking-tighter text-amber-300 ring-1 ring-amber-400/60"
+              >
+                {blank}
+              </button>
+            );
+          }
 
           if (!isCurrent || !word) {
             return <span key={wordIndex} className={highlight}>{piece}</span>;

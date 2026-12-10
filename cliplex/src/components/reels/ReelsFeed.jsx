@@ -1,5 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import ReelCard from './ReelCard';
+import ChallengeCard from './ChallengeCard.jsx';
+import { buildFeedItems, isChallengeAnswerCorrect } from '../../utils/feedMix.js';
 import { shouldSaveData } from '../../utils/dataSaver.js';
 import { getReelClipKey } from '../../utils/reelClipKey.js';
 
@@ -31,6 +33,14 @@ export default function ReelsFeed({
   onNearEnd,
   onRemoveClip,
   onReportSubtitles,
+  // Aprendizaje activo: retos cada `challengeEvery` videos (0 = sin retos) y palabra oculta.
+  vaultWords,
+  challengeEvery = 0,
+  hideKeyword = false,
+  onChallengeAnswered,
+  onPlayWordAudio,
+  onClipWatched,
+  onGoToVault,
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [playerIndex, setPlayerIndex] = useState(0);
@@ -47,6 +57,14 @@ export default function ReelsFeed({
           : []
   ), [feedClips, wordClips, clip]);
   const clips = sourceClips;
+  // Solo el feed de la bóveda (varias palabras) lleva retos.
+  const canListen = typeof window !== 'undefined' && ('speechSynthesis' in window || Boolean(onPlayWordAudio));
+  const items = useMemo(() => (
+    Array.isArray(feedClips) && challengeEvery
+      ? buildFeedItems(clips, { every: challengeEvery, vaultWords, canListen })
+      : clips.map((clip, clipIndex) => ({ kind: 'clip', clip, clipIndex }))
+  ), [canListen, challengeEvery, clips, feedClips, vaultWords]);
+  const [challengeAnswers, setChallengeAnswers] = useState({});
 
   const keyword = word?.word || '';
 
@@ -67,8 +85,19 @@ export default function ReelsFeed({
 
   // Más clips conforme el usuario se acerca al final del feed.
   useEffect(() => {
-    if (clips.length && clips.length - activeIndex - 1 <= NEAR_END_THRESHOLD) onNearEnd?.();
-  }, [activeIndex, clips.length, onNearEnd]);
+    if (items.length && items.length - activeIndex - 1 <= NEAR_END_THRESHOLD) onNearEnd?.();
+  }, [activeIndex, items.length, onNearEnd]);
+
+  function scrollToItem(index) {
+    const container = containerRef.current;
+    if (!container) return;
+    container.scrollTo({ top: index * container.clientHeight, behavior: 'smooth' });
+  }
+
+  function handlePlaybackStarted(clipKey) {
+    setStartedClipKey(clipKey);
+    onClipWatched?.(clipKey);
+  }
 
   useEffect(() => {
     const container = containerRef.current;
@@ -80,7 +109,8 @@ export default function ReelsFeed({
           if (entry.isIntersecting) {
             const nextIndex = Number(entry.target.dataset.index);
             setActiveIndex(nextIndex);
-            onActiveIndexChange?.(nextIndex);
+            // El resto de la app cuenta en clips (sin los retos intercalados).
+            onActiveIndexChange?.(Number(entry.target.dataset.clipIndex));
           }
         });
       },
@@ -91,7 +121,7 @@ export default function ReelsFeed({
     cards.forEach((card) => observer.observe(card));
 
     return () => observer.disconnect();
-  }, [clips, feedClips, onActiveIndexChange, word?.word]);
+  }, [items, onActiveIndexChange, word?.word]);
 
   if (isLoading && clips.length === 0) {
     return (
@@ -103,8 +133,15 @@ export default function ReelsFeed({
 
   if (clips.length === 0) {
     return (
-      <div className="w-full h-full flex flex-col items-center justify-center bg-black text-slate-400 p-6 text-center">
-        <p className="text-sm font-semibold">No hay videos disponibles para esta palabra</p>
+      <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-black text-slate-400 p-6 text-center">
+        <span className="text-4xl">🎬</span>
+        <p className="text-sm font-semibold text-slate-200">Todavía no hay videos en tu feed</p>
+        <p className="max-w-xs text-xs">Elige palabras en tu bóveda y pulsa «Ver videos» para ver cómo las usan los nativos.</p>
+        {onGoToVault && (
+          <button type="button" onClick={onGoToVault} className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-black">
+            📦 Ir a la bóveda
+          </button>
+        )}
       </div>
     );
   }
@@ -114,17 +151,32 @@ export default function ReelsFeed({
       ref={containerRef}
       className="w-full h-full overflow-y-scroll snap-y snap-mandatory scrollbar-none bg-black"
     >
-      {clips.map((item, index) => (
+      {items.map((entry, index) => (
         <div
-          key={item.id || index}
+          key={entry.kind === 'challenge' ? entry.id : entry.clip.id || `${entry.clip.videoId}:${entry.clip.startSec || 0}:${index}`}
           data-reel-card
           data-index={index}
+          data-clip-index={entry.clipIndex}
           className="w-full h-full snap-start shrink-0 relative"
         >
-          {Math.abs(index - activeIndex) <= RENDER_WINDOW && (
+          {Math.abs(index - activeIndex) <= RENDER_WINDOW && entry.kind === 'challenge' && (
+            <ChallengeCard
+              challenge={entry.challenge}
+              isActive={index === activeIndex}
+              answer={challengeAnswers[entry.id]}
+              onPlayWord={onPlayWordAudio}
+              onAnswer={(optionIndex) => {
+                if (challengeAnswers[entry.id] !== undefined) return;
+                setChallengeAnswers((current) => ({ ...current, [entry.id]: optionIndex }));
+                onChallengeAnswered?.(entry.challenge, isChallengeAnswerCorrect(entry.challenge, optionIndex), entry.clipIndex);
+              }}
+              onContinue={() => scrollToItem(index + 1)}
+            />
+          )}
+          {Math.abs(index - activeIndex) <= RENDER_WINDOW && entry.kind === 'clip' && (
           <ReelCard
-            clip={item}
-            keyword={item.keyword || keyword}
+            clip={entry.clip}
+            keyword={entry.clip.keyword || keyword}
             isActive={index === activeIndex}
             // Activa: cuando el scroll se detiene en ella (o si es la siguiente, que ya estaba
             // precargada: sigue montada y arranca sin recrearse). Siguiente: precargada cuando la
@@ -132,19 +184,20 @@ export default function ReelsFeed({
             shouldMountPlayer={
               (index === activeIndex && (index === playerIndex || index === playerIndex + 1))
               || (preloadNext && index === playerIndex + 1
-                && startedClipKey === getReelClipKey(clips[playerIndex]))
+                && startedClipKey === getReelClipKey(items[playerIndex]?.clip))
             }
-            onPlaybackStarted={setStartedClipKey}
+            onPlaybackStarted={handlePlaybackStarted}
             uiLang={uiLang}
-            sourceLang={item.feedLang || targetLang}
+            sourceLang={entry.clip.feedLang || targetLang}
             hideTranslation={hideTranslation}
+            hideKeyword={hideKeyword}
             isSaved={isSaved}
             playbackSpeed={playbackSpeed}
             onSetPlaybackSpeed={onSetPlaybackSpeed}
             onToggleTranslation={onToggleTranslation}
             onSaveVault={onToggleVault}
-            onRemove={onRemoveClip ? () => onRemoveClip(item, item.keyword || keyword) : undefined}
-            onReportSubtitles={onReportSubtitles ? () => onReportSubtitles(item, item.keyword || keyword) : undefined}
+            onRemove={onRemoveClip ? () => onRemoveClip(entry.clip, entry.clip.keyword || keyword) : undefined}
+            onReportSubtitles={onReportSubtitles ? () => onReportSubtitles(entry.clip, entry.clip.keyword || keyword) : undefined}
             onWordTap={(cleanWord, sentenceContext) =>
               onSelectWord?.({ word: cleanWord, sentenceContext })
             }

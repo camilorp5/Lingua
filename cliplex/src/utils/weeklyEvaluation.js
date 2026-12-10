@@ -3,13 +3,30 @@
 import { getCardContent, getWordKey } from './flashcards.js';
 import { containsHangul } from '../../shared/hangul.js';
 
+// Duración de la prueba: ~30 s por pregunta, entre 10 y 45 minutos (se evalúan todas las
+// palabras que tocan esa semana, así que el tamaño varía).
 export const EVALUATION_DURATION_MS = 10 * 60 * 1000;
-// Una palabra en verde descansa (sin videos, flashcards ni prueba) durante este tiempo.
-export const GREEN_REST_DAYS = 21;
+export const MAX_EVALUATION_DURATION_MS = 45 * 60 * 1000;
+const SECONDS_PER_QUESTION = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
-// Palabras por prueba y preguntas por palabra (~20 preguntas en 10 minutos).
-export const MAX_EVALUATION_WORDS = 10;
-const QUESTIONS_PER_WORD = 2;
+const WEEK_MS = 7 * DAY_MS;
+// Hasta este número de palabras, 2 preguntas por palabra; con más, 1 (para que la prueba no se
+// haga eterna).
+const TWO_QUESTIONS_MAX_WORDS = 15;
+
+// --- Repaso espaciado por semanas -------------------------------------------
+// Todas las palabras se evalúan cada semana hasta que el usuario demuestra que las domina
+// varias semanas seguidas (racha de verdes). Desde entonces el intervalo crece:
+//   racha 1-2 → cada semana · 3 → cada 2 semanas · 4 → cada 3 · 5 → cada 4 · 6 → cada 6
+//   · 7 → cada 8 · 8 o más → cada 12 semanas.
+// Un amarillo devuelve la palabra a la prueba semanal (a un verde de volver a espaciarse);
+// un rojo reinicia la racha.
+export const MASTERY_STREAK = 3;
+const INTERVAL_WEEKS_BY_STREAK = [1, 1, 1, 2, 3, 4, 6, 8, 12];
+export const MAX_INTERVAL_WEEKS = INTERVAL_WEEKS_BY_STREAK[INTERVAL_WEEKS_BY_STREAK.length - 1];
+// Margen al comparar fechas: una palabra semanal toca en la prueba siguiente aunque esta se
+// haga unos días antes o después dentro de su semana.
+const DUE_TOLERANCE_MS = 3 * DAY_MS;
 const MAX_MATCHING_PAIRS = 4;
 const MAX_OPTIONS = 4;
 export const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
@@ -82,16 +99,47 @@ export function getAvailability(schedule, lastTakenAt, now) {
 
 // --- Estado de cada palabra --------------------------------------------------
 
+/** Semanas hasta la próxima evaluación según la racha de semanas seguidas en verde. */
+export function getIntervalWeeks(streak) {
+  const safe = Number.isInteger(streak) && streak > 0 ? streak : 0;
+  return INTERVAL_WEEKS_BY_STREAK[Math.min(safe, INTERVAL_WEEKS_BY_STREAK.length - 1)];
+}
+
+/** Nueva racha tras una prueba: verde suma, amarillo vuelve a semanal, rojo reinicia. */
+export function getNextStreak(previousStreak, status) {
+  const previous = Number.isInteger(previousStreak) && previousStreak > 0 ? previousStreak : 0;
+  if (status === 'green') return previous + 1;
+  if (status === 'yellow') return Math.min(previous, MASTERY_STREAK - 1);
+  return 0;
+}
+
 /**
- * Color vigente de una palabra según su último resultado: 'green' (descansando),
- * 'yellow', 'red' o null (sin evaluar, o verde cuyo descanso ya terminó).
+ * Momento (ms) desde el que la palabra vuelve a la prueba, o null si nunca se evaluó.
+ * Resultados antiguos (sin `dueAt`): las verdes al terminar su descanso, el resto a la semana.
+ */
+export function getDueAt(result) {
+  if (!result?.status) return null;
+  const dueAt = Date.parse(result.dueAt || '');
+  if (!Number.isNaN(dueAt)) return dueAt;
+  const restUntil = Date.parse(result.restUntil || '');
+  if (result.status === 'green' && !Number.isNaN(restUntil)) return restUntil;
+  const evaluatedAt = Date.parse(result.evaluatedAt || '');
+  return Number.isNaN(evaluatedAt) ? 0 : evaluatedAt + WEEK_MS - DUE_TOLERANCE_MS;
+}
+
+/** ¿Toca evaluar la palabra? Las nuevas siempre. */
+export function isWordDue(result, now) {
+  const dueAt = getDueAt(result);
+  return dueAt === null || dueAt <= now;
+}
+
+/**
+ * Color vigente de una palabra según su último resultado: 'green' (dominada y descansando
+ * hasta su próxima prueba), 'yellow', 'red' o null (sin evaluar, o verde a la que ya le toca).
  */
 export function getActiveStatus(result, now) {
   if (!result?.status) return null;
-  if (result.status === 'green') {
-    const restUntil = Date.parse(result.restUntil || '');
-    return !Number.isNaN(restUntil) && restUntil > now ? 'green' : null;
-  }
+  if (result.status === 'green') return isWordDue(result, now) ? null : 'green';
   return result.status === 'yellow' || result.status === 'red' ? result.status : null;
 }
 
@@ -105,18 +153,40 @@ export function getActiveStatuses(wordResults, now) {
   return statuses;
 }
 
-// Prioridad en la prueba: primero lo que más cuesta.
-const TEST_PRIORITY = { red: 0, yellow: 1 };
+// Orden en la prueba: primero lo que más cuesta, luego las nuevas, luego las que repasan.
+const TEST_PRIORITY = { red: 0, yellow: 1, green: 3 };
 
-/** Palabras para la prueba: sin las verdes en descanso; rojas, amarillas y nuevas primero. */
-export function selectEvaluationWords(vaultWords, wordResults, now, { max = MAX_EVALUATION_WORDS, random = Math.random } = {}) {
-  const candidates = shuffle(vaultWords.filter((entry) => entry?.word), random)
-    .filter((entry) => getActiveStatus(wordResults?.[getWordKey(entry)], now) !== 'green');
+/**
+ * Palabras de la prueba de esta semana: TODAS a las que les toca (nuevas, rojas, amarillas,
+ * verdes semanales y las espaciadas cuyo intervalo terminó). Las demás descansan.
+ */
+export function selectEvaluationWords(vaultWords, wordResults, now, { max = Infinity, random = Math.random } = {}) {
+  const seen = new Set();
+  const candidates = shuffle(vaultWords.filter((entry) => {
+    if (!entry?.word?.trim()) return false;
+    const key = getWordKey(entry);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return isWordDue(wordResults?.[key], now);
+  }), random);
   return candidates
     .map((entry, index) => ({ entry, index, priority: TEST_PRIORITY[wordResults?.[getWordKey(entry)]?.status] ?? 2 }))
     .sort((left, right) => left.priority - right.priority || left.index - right.index)
     .slice(0, max)
     .map(({ entry }) => entry);
+}
+
+/** Preguntas por palabra según cuántas palabras entran en la prueba. */
+export function getQuestionsPerWord(wordCount) {
+  return wordCount <= TWO_QUESTIONS_MAX_WORDS ? 2 : 1;
+}
+
+/** Duración de una prueba con este número de preguntas. */
+export function getEvaluationDurationMs(questionCount) {
+  return Math.min(
+    MAX_EVALUATION_DURATION_MS,
+    Math.max(EVALUATION_DURATION_MS, questionCount * SECONDS_PER_QUESTION * 1000)
+  );
 }
 
 // --- Feed: frecuencia según el color ----------------------------------------
@@ -251,11 +321,16 @@ function pickOptions(correct, distractors, random) {
  * Preguntas de la prueba. `words` son las palabras evaluadas; `pool` (toda la bóveda del
  * idioma) aporta las opciones incorrectas. `canSpeak`: el navegador reconoce voz.
  */
-export function buildEvaluationQuestions(words, { pool = words, canSpeak = false, random = Math.random } = {}) {
+export function buildEvaluationQuestions(words, {
+  pool = words,
+  canSpeak = false,
+  random = Math.random,
+  questionsPerWord = getQuestionsPerWord(words.length)
+} = {}) {
   const items = words.filter((entry) => entry?.word?.trim()).map(toItem);
   const poolItems = pool.filter((entry) => entry?.word?.trim()).map(toItem);
   const questions = [];
-  const remaining = new Map(items.map((item) => [item.key, QUESTIONS_PER_WORD]));
+  const remaining = new Map(items.map((item) => [item.key, questionsPerWord]));
   const typeCounts = {};
   let nextId = 0;
   const add = (question) => {
@@ -400,18 +475,31 @@ export function scoreEvaluation(questions, answers, words) {
   return { correct, total, perWord, graded };
 }
 
-/** Resultados por palabra para guardar: las verdes descansan GREEN_REST_DAYS. */
-export function toStoredWordResults(perWord, evaluatedAt) {
+/**
+ * Resultados por palabra para guardar, con la racha y la próxima fecha de evaluación.
+ * `previous`: resultados guardados antes de esta prueba. `weekStart`: inicio (fecha del
+ * horario) de la semana de esta prueba; el intervalo se cuenta desde ahí, no desde el día en
+ * que se hizo, para que una prueba hecha tarde no retrase la siguiente.
+ */
+export function toStoredWordResults(perWord, evaluatedAt, { previous = {}, weekStart = evaluatedAt } = {}) {
   const stored = {};
   Object.entries(perWord).forEach(([key, stats]) => {
+    const streak = getNextStreak(previous?.[key]?.streak, stats.status);
+    const intervalWeeks = stats.status === 'green' ? getIntervalWeeks(streak) : 1;
     stored[key] = {
       status: stats.status,
       ratio: Math.round(stats.ratio * 100) / 100,
       evaluatedAt: new Date(evaluatedAt).toISOString(),
-      ...(stats.status === 'green'
-        ? { restUntil: new Date(evaluatedAt + GREEN_REST_DAYS * DAY_MS).toISOString() }
-        : {})
+      streak,
+      intervalWeeks,
+      dueAt: new Date(weekStart + intervalWeeks * WEEK_MS - DUE_TOLERANCE_MS).toISOString()
     };
   });
   return stored;
+}
+
+/** Texto corto para la próxima evaluación de una palabra. */
+export function describeInterval(intervalWeeks) {
+  if (!intervalWeeks || intervalWeeks <= 1) return 'la próxima semana';
+  return `en ${intervalWeeks} semanas`;
 }

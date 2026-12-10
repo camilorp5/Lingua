@@ -1273,16 +1273,21 @@ async function findChannelClipsForWord(word, lang, matcher, bannedIds) {
   return prioritizeExactMatches(clips).slice(0, CLIP_RESULT_LIMIT);
 }
 
-export async function findClipsForWord(word, lang = 'en') {
-  const clips = withoutBannedClips(await findClipsExcludingBanned(word, lang), await getBannedVideoIds());
+// `allowLiveSearch`: función que decide, justo antes de ir a YouTube, si se permite (límite de
+// búsquedas por IP). Sin ella siempre se permite.
+export async function findClipsForWord(word, lang = 'en', { allowLiveSearch = true } = {}) {
+  const clips = withoutBannedClips(await findClipsExcludingBanned(word, lang, allowLiveSearch), await getBannedVideoIds());
   return withoutBlockedChannelClips(clips, await getBlockedChannels());
 }
 
 // Si no se puede leer la lista de prohibidos, la búsqueda falla: nunca se arriesga a traerlos.
 // Combina todas las fuentes hasta CLIP_RESULT_LIMIT (antes, si la palabra salía en un canal
 // preferido, solo se devolvían esos clips aunque fueran 1 o 2).
-async function findClipsExcludingBanned(word, lang) {
-  const { added, sources, liveError } = await findAdditionalClipsForWord(word, lang, [], { limit: CLIP_RESULT_LIMIT });
+async function findClipsExcludingBanned(word, lang, allowLiveSearch = true) {
+  const { added, sources, liveError } = await findAdditionalClipsForWord(word, lang, [], {
+    limit: CLIP_RESULT_LIMIT,
+    youtube: allowLiveSearch
+  });
   console.info(
     `[Diagnóstico búsqueda] fin palabra="${word}" idioma=${lang} clipsDevueltos=${added.length} `
     + `(canales ${sources.channels}, qdrant ${sources.qdrant}, youtube ${sources.youtube}, momentosExtra ${sources.extra}).`
@@ -1360,7 +1365,8 @@ export async function findAdditionalClipsForWord(word, lang, existingClips = [],
   accept(cached.clips, 'qdrant');
   extraClips.push(...cached.extraClips);
 
-  if (taken.length < limit && youtube) {
+  // `youtube` puede ser una función: se consulta solo si de verdad hace falta ir a YouTube.
+  if (taken.length < limit && (typeof youtube === 'function' ? youtube() : youtube)) {
     try {
       const live = await findLiveClipsForWord(word, lang, matcher, withoutTaken(takenVideoIds()), { limit: limit - taken.length });
       accept(live.clips, 'youtube');

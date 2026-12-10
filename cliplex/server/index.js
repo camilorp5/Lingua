@@ -144,6 +144,7 @@ app.get('/api/clips', async (req, res) => {
 
   const normalizedWord = normalizeSearchWord(word);
   const cacheKey = getSearchCacheKey(targetLang, normalizedWord);
+  let liveSearchDenied = null;
 
   try {
     const [blockedIds, blockedChannels] = await Promise.all([
@@ -160,11 +161,20 @@ app.get('/api/clips', async (req, res) => {
       return res.status(filtered.status).json(filtered.body);
     }
 
-    // Solo cuenta lo que no estaba guardado: abrir palabras ya buscadas no tiene límite propio.
-    const allowance = rateLimits.newSearches.consume(getClientKey(req));
-    if (!allowance.allowed) return sendRateLimited(res, allowance, rateLimits.newSearches.name);
-
-    const clips = await findClipsForWord(word.trim(), targetLang);
+    // El límite de búsquedas nuevas solo se gasta si hay que ir a YouTube: las palabras que se
+    // completan con lo guardado (canales, Qdrant) no cuentan.
+    const clips = await findClipsForWord(word.trim(), targetLang, {
+      allowLiveSearch: () => {
+        const allowance = rateLimits.newSearches.consume(getClientKey(req));
+        if (!allowance.allowed) liveSearchDenied = allowance;
+        return allowance.allowed;
+      }
+    });
+    if (liveSearchDenied) {
+      // Resultado incompleto (faltó YouTube): se devuelve, pero no se guarda en caché.
+      const partial = filterBlockedResponse({ status: 200, body: clips }, blockedIds, word.trim(), blockedChannels);
+      return res.status(partial.status).json(partial.body);
+    }
     console.log(`[Server] Clips encontrados para "${word}": ${clips.length}`);
     const response = { status: 200, body: clips };
     await setCachedValue(
@@ -176,6 +186,7 @@ app.get('/api/clips', async (req, res) => {
     const filtered = filterBlockedResponse(response, blockedIds, word.trim(), blockedChannels);
     return res.status(filtered.status).json(filtered.body);
   } catch (err) {
+    if (liveSearchDenied) return sendRateLimited(res, liveSearchDenied, rateLimits.newSearches.name);
     const status = err?.status || 500;
     const body = { error: err?.message || 'Error interno al buscar clips' };
     console.error('[Server] Error en /api/clips:', err);
