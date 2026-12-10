@@ -36,6 +36,7 @@ function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry, image }
               src={image.src}
               alt=""
               loading="lazy"
+              referrerPolicy="no-referrer"
               onError={(event) => { event.currentTarget.style.display = 'none'; }}
               className="aspect-square h-[clamp(2.5rem,10cqh,4.5rem)] shrink-0 rounded-xl border border-indigo-500/30 object-cover"
             />

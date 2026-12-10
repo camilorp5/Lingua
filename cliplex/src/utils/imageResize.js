@@ -15,7 +15,12 @@ export function resizeImageFile(file, { maxSide = MAX_IMAGE_SIDE, quality = 0.75
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.round(img.width * scale));
       canvas.height = Math.max(1, Math.round(img.height * scale));
-      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      const context = canvas.getContext('2d');
+      // JPEG no tiene transparencia: el fondo de los PNG transparentes sería negro. Se pinta
+      // el azul oscuro de Lingua debajo.
+      context.fillStyle = '#0f172a';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(img, 0, 0, canvas.width, canvas.height);
       URL.revokeObjectURL(url);
       resolve(canvas.toDataURL('image/jpeg', quality));
     };

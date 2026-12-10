@@ -233,7 +233,8 @@ export default function useVault(profileId, migrationProfileId = profileId) {
     }));
   }, [setVaults]);
 
-  // Imagen de la tarjeta elegida por el usuario: { dataUrl } (subida), { hidden: true } (sin
+  // Imagen de la tarjeta elegida por el usuario: { dataUrl } (subida o pegada), { url }
+  // (dirección de una imagen pegada), { hidden: true } (sin
   // imagen) o null para volver a la de la app (public/word-images).
   const setWordImage = useCallback((word, language, image) => {
     setVaults((current) => ({
