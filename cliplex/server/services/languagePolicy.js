@@ -8,6 +8,12 @@ const LANGUAGE_POLICIES = {
     // Orden de preferencia de subtítulos: primero pt-BR, después pt genérico.
     subtitleVariants: ['pt-BR', 'pt'],
     excludedVariants: ['pt-PT'],
+    // Países cuyos canales se rechazan cuando el video solo está etiquetado con una variante
+    // excluida. Muchos canales brasileños eligen "Portugués (Portugal)" en YouTube Studio sin
+    // declarar el idioma del audio (medido: en búsquedas con regionCode=BR, ~80 % de los
+    // resultados vienen así y sus canales son de Brasil), así que esa etiqueta sola no basta
+    // para descartarlos: se decide por el país del canal.
+    excludedCountries: ['PT'],
   },
 };
 
@@ -53,6 +59,35 @@ export function isDeclaredLanguageAccepted(languages, expectedLanguage) {
   const declared = (Array.isArray(languages) ? languages : [])
     .filter((language) => typeof language === 'string' && language.trim());
   return declared.length === 0 || declared.some((language) => isLanguageMatch(language, expectedLanguage));
+}
+
+/**
+ * ¿Hay que mirar el país del canal para decidir? Sí cuando el video no declara idioma de audio
+ * y su idioma por defecto es una variante excluida (p. ej. solo "pt-PT"): es una etiqueta poco
+ * fiable. Si declara el audio, manda el audio (pt-PT en el audio sí se rechaza).
+ */
+export function needsChannelCountry({ defaultLanguage, defaultAudioLanguage }, expectedLanguage) {
+  return !defaultAudioLanguage
+    && isExcludedLanguageVariant(defaultLanguage, expectedLanguage)
+    && Boolean(getPolicy(expectedLanguage)?.excludedCountries?.length);
+}
+
+/**
+ * Criterio de idioma de un video de YouTube:
+ * - Como isDeclaredLanguageAccepted (idiomas declarados).
+ * - Además, si solo está etiquetado con una variante excluida y sin idioma de audio
+ *   (needsChannelCountry), se acepta salvo que el canal sea de un país excluido (p. ej. PT) o
+ *   no se haya podido consultar su país (undefined/null). Un canal sin país declarado ('') se
+ *   acepta: la búsqueda ya va sesgada a la región (BR) y la
+ *   pista de subtítulos se vuelve a comprobar al descargarla (pt-PT se rechaza ahí).
+ */
+export function isVideoLanguageAccepted({ defaultLanguage, defaultAudioLanguage, channelCountry }, expectedLanguage) {
+  if (isDeclaredLanguageAccepted([defaultLanguage, defaultAudioLanguage], expectedLanguage)) return true;
+  if (!needsChannelCountry({ defaultLanguage, defaultAudioLanguage }, expectedLanguage)) return false;
+  // Sin consultar el país (undefined) o si la consulta falló (null) no se puede verificar.
+  if (channelCountry === undefined || channelCountry === null) return false;
+  const country = typeof channelCountry === 'string' ? channelCountry.trim().toUpperCase() : '';
+  return !getPolicy(expectedLanguage).excludedCountries.includes(country);
 }
 
 /** Códigos de pista a probar, en orden de preferencia (coincidencia exacta). */

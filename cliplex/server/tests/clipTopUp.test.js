@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clipsFromSearchEntry, clipsOverlap, mergeClips } from '../services/clipTopUp.js';
+import { CLIPS_PER_WORD, clipsFromSearchEntry, clipsOverlap, mergeClips } from '../services/clipTopUp.js';
 import { parseArgs } from '../scripts/topUpClips.js';
 
 const clip = (videoId, startSec, endSec = startSec + 10) => ({ videoId, startSec, endSec });
@@ -22,7 +22,7 @@ test('conserva los clips existentes en su orden y completa hasta el límite', ()
 });
 
 test('no añade nada si ya está completo, y quita los excluidos', () => {
-  const full = Array.from({ length: 10 }, (_, index) => clip(`video${String(index).padStart(6, '0')}`, 0));
+  const full = Array.from({ length: CLIPS_PER_WORD }, (_, index) => clip(`video${String(index).padStart(6, '0')}`, 0));
   assert.equal(mergeClips(full, [clip('zzzzzzzzzzz', 0)]).added.length, 0);
   const { clips } = mergeClips([clip('aaaaaaaaaaa', 0), clip('bbbbbbbbbbb', 0)], [clip('ccccccccccc', 0)], {
     isExcluded: (item) => item.videoId === 'bbbbbbbbbbb'

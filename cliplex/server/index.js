@@ -5,6 +5,7 @@ import cors from 'cors';
 import { findClipsForWord, listCachedWordCounts } from './services/youtubeService.js';
 import { banVideos, getBannedVideoIds } from './services/bannedVideos.js';
 import { reportSubtitles } from './services/subtitleReports.js';
+import { CLIPS_PER_WORD } from './services/clipTopUp.js';
 import { getBlockedChannels, isChannelBlocked } from './services/blockedChannels.js';
 import { logYouTubeNetworkConfig } from './services/youtubeNetwork.js';
 import { resolveAppLanguage } from './services/languagePolicy.js';
@@ -151,7 +152,7 @@ app.get('/api/clips', async (req, res) => {
 // Palabras con videos guardados en Qdrant, por idioma. Recorrer la colección es lento, así que
 // se recuerda unos minutos. Si Qdrant falla, la lista sale solo de la caché de búsquedas.
 const STORED_WORDS_TTL_MS = 5 * 60 * 1000;
-const MAX_LISTED_CLIPS = 10;
+const MAX_LISTED_CLIPS = CLIPS_PER_WORD;
 const storedWordsByLang = new Map();
 
 async function getStoredWordCounts(targetLang, isExcluded) {

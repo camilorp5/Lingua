@@ -24,6 +24,7 @@ import { banVideos, deleteCachedTranscripts, getBannedVideoIds, isValidVideoId }
 import { resolveAppLanguage } from '../services/languagePolicy.js';
 import { normalizeSearchWord, purgeSearchCacheForWord } from '../cache/searchCache.js';
 import { purgeRemoteServers } from './lib/remoteCache.js';
+import { CLIPS_PER_WORD } from '../services/clipTopUp.js';
 
 const USAGE = `Uso: npm run refresh-videos -- [--lang <código>] [--import <archivo.json>] [--ban <id,id...>] [--dry-run] [palabra...]`;
 
@@ -138,7 +139,7 @@ async function main() {
   }
   console.log(`\nPalabras a actualizar (${words.length}): ${words.map(({ word, lang: wordLang }) => `${word} (${wordLang})`).join(', ')}`);
   if (dryRun) {
-    console.log('\nCada palabra con menos de 10 clips en Qdrant hará búsquedas en YouTube (cuota de la YouTube Data API).');
+    console.log(`\nCada palabra con menos de ${CLIPS_PER_WORD} clips en Qdrant hará búsquedas en YouTube (cuota de la YouTube Data API).`);
     return 0;
   }
 

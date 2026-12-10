@@ -37,3 +37,29 @@ test('coreano: la palabra coincide aunque lleve partículas pegadas, sin partir 
   assert.equal(casa.test('minhas casas'), true);
   assert.equal(casa.test('casamento'), false);
 });
+
+test('pt-PT sin audio declarado: decide el país del canal', async () => {
+  const { isVideoLanguageAccepted, needsChannelCountry } = await import('../services/languagePolicy.js');
+  const ptPtOnly = { defaultLanguage: 'pt-PT' };
+  assert.equal(needsChannelCountry(ptPtOnly, 'pt'), true);
+  // Canal de Brasil o sin país: se acepta (etiqueta de YouTube Studio poco fiable).
+  assert.equal(isVideoLanguageAccepted({ ...ptPtOnly, channelCountry: 'BR' }, 'pt'), true);
+  assert.equal(isVideoLanguageAccepted({ ...ptPtOnly, channelCountry: '' }, 'pt'), true);
+  // Canal de Portugal, o país no consultado / consulta fallida: se rechaza.
+  assert.equal(isVideoLanguageAccepted({ ...ptPtOnly, channelCountry: 'PT' }, 'pt'), false);
+  assert.equal(isVideoLanguageAccepted({ ...ptPtOnly, channelCountry: 'pt' }, 'pt'), false);
+  assert.equal(isVideoLanguageAccepted(ptPtOnly, 'pt'), false);
+  assert.equal(isVideoLanguageAccepted({ ...ptPtOnly, channelCountry: null }, 'pt'), false);
+});
+
+test('con idioma de audio declarado manda el audio, no el país', async () => {
+  const { isVideoLanguageAccepted, needsChannelCountry } = await import('../services/languagePolicy.js');
+  assert.equal(needsChannelCountry({ defaultLanguage: 'pt-PT', defaultAudioLanguage: 'pt-PT' }, 'pt'), false);
+  assert.equal(isVideoLanguageAccepted({ defaultLanguage: 'pt-PT', defaultAudioLanguage: 'pt-PT', channelCountry: 'BR' }, 'pt'), false);
+  assert.equal(isVideoLanguageAccepted({ defaultLanguage: 'pt-PT', defaultAudioLanguage: 'en-US', channelCountry: 'BR' }, 'pt'), false);
+  assert.equal(isVideoLanguageAccepted({ defaultLanguage: 'pt-PT', defaultAudioLanguage: 'pt-BR' }, 'pt'), true);
+  // Idiomas sin política de variantes: igual que antes.
+  assert.equal(needsChannelCountry({ defaultLanguage: 'es' }, 'en'), false);
+  assert.equal(isVideoLanguageAccepted({ defaultLanguage: 'es', channelCountry: 'US' }, 'en'), false);
+  assert.equal(isVideoLanguageAccepted({}, 'en'), true);
+});

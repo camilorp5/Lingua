@@ -1,5 +1,5 @@
 import { deleteCachedValues, getCachedValue, listCachedKeys, setCachedValue } from './cacheStore.js';
-import { clipsFromSearchEntry, mergeClips, TOP_UP_CLIP_LIMIT } from '../services/clipTopUp.js';
+import { clipsFromSearchEntry, mergeClips, CLIPS_PER_WORD } from '../services/clipTopUp.js';
 
 export const SEARCH_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const NOT_FOUND_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -7,8 +7,9 @@ export const SEARCH_CACHE_MAX_ENTRIES = 5000;
 
 // Subir la versión invalida búsquedas guardadas con un formato de clip anterior
 // (v2: `lines` con timestamps; v3: portugués solo de Brasil; v4: variantes flexivas;
-// v5: prioridad de los canales preferidos).
-const SEARCH_CACHE_VERSION = 'v5';
+// v5: prioridad de los canales preferidos; v6: 15 clips por palabra, varios por video y
+// canales + Qdrant + YouTube combinados).
+const SEARCH_CACHE_VERSION = 'v6';
 
 export function normalizeSearchWord(word) {
   return word.trim().toLocaleLowerCase();
@@ -44,7 +45,7 @@ export async function getCachedSearchClips(targetLang, word) {
 
 // Añade clips a la búsqueda guardada de una palabra sin quitar ni reordenar los que ya tiene
 // (salvo los excluidos), hasta `limit`. Devuelve { clips, added }.
-export async function topUpCachedSearch(targetLang, word, additions, { limit = TOP_UP_CLIP_LIMIT, isExcluded } = {}) {
+export async function topUpCachedSearch(targetLang, word, additions, { limit = CLIPS_PER_WORD, isExcluded } = {}) {
   const cacheKey = getSearchCacheKey(targetLang, normalizeSearchWord(word));
   const existing = clipsFromSearchEntry(await getCachedValue('searches', cacheKey));
   const result = mergeClips(existing, additions, { limit, isExcluded });

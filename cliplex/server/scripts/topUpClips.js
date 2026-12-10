@@ -1,4 +1,4 @@
-// Completa hasta 10 clips por palabra SIN borrar la caché de búsquedas: conserva los clips ya
+// Completa hasta CLIPS_PER_WORD (15) clips por palabra SIN borrar la caché de búsquedas: conserva los clips ya
 // guardados (en su orden) y añade solo los que faltan, buscándolos en este orden:
 //   1. Videos cacheados de los canales preferidos (server/config/preferredChannels.js).
 //   2. Transcripciones ya guardadas en Qdrant.
@@ -16,14 +16,14 @@
 //
 // Actualiza la caché local (server/cache/clip-cache.json o CLIP_CACHE_FILE) y la de los
 // servidores en CLIPLEX_ADMIN_URLS (con ADMIN_TOKEN). Si varios tienen clips distintos,
-// cada uno conserva los suyos y recibe los nuevos hasta llegar a 10.
+// cada uno conserva los suyos y recibe los nuevos hasta llegar a CLIPS_PER_WORD.
 import 'dotenv/config';
 import { pathToFileURL } from 'node:url';
 import { findAdditionalClipsForWord, listCachedWords } from '../services/youtubeService.js';
 import { getBannedVideoIds } from '../services/bannedVideos.js';
 import { getBlockedChannels, isChannelBlocked } from '../services/blockedChannels.js';
 import { resolveAppLanguage } from '../services/languagePolicy.js';
-import { mergeClips, TOP_UP_CLIP_LIMIT } from '../services/clipTopUp.js';
+import { mergeClips, CLIPS_PER_WORD } from '../services/clipTopUp.js';
 import {
   getCachedSearchClips,
   listSearchCacheWords,
@@ -138,10 +138,10 @@ async function main() {
     try {
       const targets = await loadTargets(word, wordLang, servers);
       targets.forEach((target) => { target.valid = target.clips.filter((clip) => !isExcluded(clip)); });
-      const needed = TOP_UP_CLIP_LIMIT - Math.min(...targets.map((target) => target.valid.length));
+      const needed = CLIPS_PER_WORD - Math.min(...targets.map((target) => target.valid.length));
       const counts = targets.map((target) => `${target.name} ${target.valid.length}`).join(', ');
       if (needed <= 0) {
-        console.log(`= "${word}" (${wordLang}): ya tiene ${TOP_UP_CLIP_LIMIT} clips.`);
+        console.log(`= "${word}" (${wordLang}): ya tiene ${CLIPS_PER_WORD} clips.`);
         continue;
       }
       if (options.dryRun) {

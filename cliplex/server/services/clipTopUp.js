@@ -1,7 +1,10 @@
 // Utilidades para completar la lista de clips de una palabra sin tocar los que ya tiene
 // (`npm run top-up-clips` y POST /api/admin/top-up-word).
 
-export const TOP_UP_CLIP_LIMIT = 10;
+// Clips por palabra que se buscan y guardan (búsqueda, Qdrant, top-up y listado de palabras).
+// El objetivo de la app es que cada palabra tenga al menos 12; se buscan 15 para que siga
+// teniendo 12 aunque el usuario elimine algunos.
+export const CLIPS_PER_WORD = 15;
 
 /** Dos clips son el mismo si son del mismo video y sus intervalos se solapan. */
 export function clipsOverlap(left, right) {
@@ -18,7 +21,7 @@ export function clipsOverlap(left, right) {
  * Conserva `existing` (en su orden, sin los excluidos) y añade al final los clips de
  * `additions` que no repiten ni solapan ninguno, hasta `limit`.
  */
-export function mergeClips(existing, additions, { limit = TOP_UP_CLIP_LIMIT, isExcluded = () => false } = {}) {
+export function mergeClips(existing, additions, { limit = CLIPS_PER_WORD, isExcluded = () => false } = {}) {
   const merged = (Array.isArray(existing) ? existing : []).filter((clip) => clip?.videoId && !isExcluded(clip));
   const added = [];
   for (const clip of Array.isArray(additions) ? additions : []) {

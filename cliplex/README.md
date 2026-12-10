@@ -14,8 +14,8 @@ All commands run from the `cliplex/` folder. Arguments for scripts go after `--`
 | Add (preload) new words | `npm run warm-cache -- --lang pt saudade "bom dia"` |
 | Re-download a word from scratch | `npm run warm-cache -- --lang pt --refresh saudade` |
 | Preview what a refresh would delete | `npm run warm-cache -- --lang pt --refresh --dry-run saudade` |
-| Fill every word up to 10 clips, keeping the current ones | `npm run top-up-clips -- --all` |
-| Fill some words up to 10 clips | `npm run top-up-clips -- --lang pt saudade chapéu` |
+| Fill every word up to 15 clips, keeping the current ones | `npm run top-up-clips -- --all` |
+| Fill some words up to 15 clips | `npm run top-up-clips -- --lang pt saudade chapéu` |
 | Refresh the videos of every word, without banned ones | `npm run refresh-videos` |
 | Refresh only some words | `npm run refresh-videos -- --lang pt saudade chapéu` |
 | Ban videos by ID | `npm run refresh-videos -- --ban VIDEOID1,VIDEOID2` |
@@ -100,23 +100,32 @@ Put multi-word expressions in quotes. The default language is `en`. For each wor
 
 **Pronunciation audio.** To give a word a recorded pronunciation, add a file to `server/audio/pronunciations/<lang>/`, named after the word: `pt/saudade.mp3`, `pt/bom dia.mp3`. See [Pronunciation audio](#pronunciation-audio).
 
+## How a word gets its clips
+
+Every search (from the app, `warm-cache`, `refresh-videos` and `top-up-clips`) collects up to 15 clips, in this order, and stops as soon as it has 15:
+
+1. **Preferred channels**: up to 2 clips per cached channel video.
+2. **Qdrant**: every stored transcript that contains the word, whichever search downloaded it. One clip per video.
+3. **YouTube search** (spends Data API quota): a search with manual captions, a broader one including auto-generated captions, one with the word's inflected forms (verbs/adjectives) and, only if clips are still missing, the second page of the broader search. One clip per video.
+4. **Second moments**: if there are still fewer than 15, another moment of the same videos (at least 20 s away from the first one, with a different sentence). At most 2 clips per video.
+
+Language check for Portuguese: YouTube Studio lets creators tag a video as "Portuguese (Portugal)", and most Brazilian channels do so by mistake without declaring the audio language. A video tagged only `pt-PT` with no audio language is therefore accepted unless its channel's country is Portugal (`excludedCountries` in `languagePolicy.js`). A video whose **audio** is declared `pt-PT`, or whose subtitle track is `pt-PT`, is still rejected.
+
+YouTube quota: a search costs 100 units, so a word that needs YouTube spends 200–400 units (the default daily quota is 10,000). Words already covered by channels and Qdrant spend nothing.
+
 ## Updating words and videos
 
 | Situation | Command |
 | --- | --- |
-| Words have fewer than 10 clips and you want to keep the ones they have | `npm run top-up-clips -- --all` |
+| Words have fewer than 15 clips and you want to keep the ones they have | `npm run top-up-clips -- --all` |
 | One word has bad or wrong clips | `npm run warm-cache -- --lang pt --refresh saudade` |
 | You deleted videos in the app and want replacements | `npm run refresh-videos` |
 | You changed `preferredChannels.js` | `npm run cache-channels` (add `--prune` if you removed channels) |
 | You changed `blockedChannels.js` | Restart the server (or redeploy) |
 
-### Fill words up to 10 clips: `top-up-clips`
+### Fill words up to 15 clips: `top-up-clips`
 
-Unlike the other scripts, this one **does not clear the search cache**. It keeps every saved clip, in its current order, and only adds the missing ones until the word has 10:
-
-1. Clips from the cached videos of the [preferred channels](#preferred-channels) (at most 2 per video, counting the ones already saved).
-2. Clips from transcripts already stored in Qdrant.
-3. A normal YouTube search, only if there are still fewer than 10. This spends YouTube Data API quota.
+Unlike the other scripts, this one **does not clear the search cache**. It keeps every saved clip, in its current order, and only adds the missing ones until the word has 15 (`CLIPS_PER_WORD` in `server/services/clipTopUp.js`; the goal is at least 12 even after users delete some). It uses the same steps as a normal search, see [How a word gets its clips](#how-a-word-gets-its-clips).
 
 New clips never repeat or overlap a saved one, and banned videos and blocked channels are never added (saved clips from them are dropped, since the app never shows them anyway).
 
@@ -128,7 +137,7 @@ npm run top-up-clips -- --all --lang pt            # every saved word of one lan
 npm run top-up-clips -- --all --no-youtube         # only channels and Qdrant: no quota
 ```
 
-It updates the local cache and the servers in `CLIPLEX_ADMIN_URLS` (via `POST /api/admin/search-clips` and `POST /api/admin/top-up-word`, which need `ADMIN_TOKEN`). If the servers have different clips saved, each one keeps its own and receives new ones until it reaches 10. Words that already have 10 clips are skipped without any search. Servers must be running this version of the API, otherwise they are skipped with a warning.
+It updates the local cache and the servers in `CLIPLEX_ADMIN_URLS` (via `POST /api/admin/search-clips` and `POST /api/admin/top-up-word`, which need `ADMIN_TOKEN`). If the servers have different clips saved, each one keeps its own and receives new ones until it reaches 15. Words that already have 15 clips are skipped without any search. Servers must be running this version of the API, otherwise they are skipped with a warning.
 
 ### Refresh one word: `warm-cache --refresh`
 
@@ -191,7 +200,7 @@ Each action marks the report as reviewed. A new report on a reviewed video makes
 
 `server/config/preferredChannels.js` maps each language to YouTube channel handles, for example `pt: ['@portadosfundos']`. `npm run cache-channels` picks 10 random videos longer than 10 minutes from each channel. The videos must have subtitles in that language and must not be banned. Their transcripts go to Qdrant, in the `<QDRANT_COLLECTION>-channels` collection (or `QDRANT_CHANNELS_COLLECTION`).
 
-When searching a word, the API looks in those videos first, with up to 2 clips per video and no repeated sentences. If the word does not appear there, the normal search runs.
+When searching a word, the API looks in those videos first, with up to 2 clips per video and no repeated sentences, and then fills the rest from the other sources (see [How a word gets its clips](#how-a-word-gets-its-clips)).
 
 ```sh
 npm run cache-channels -- --dry-run   # preview the random picks
@@ -290,5 +299,5 @@ For a separately hosted frontend, set `VITE_API_BASE_URL` to the API origin at b
 | `npm run warm-cache -- --lang <code> [--refresh] [--dry-run] <words...>` | Preload words into Qdrant; with `--refresh`, delete their cached videos and searches first |
 | `npm run refresh-videos -- [--lang <code>] [--import <file.json>] [--ban <id,id…>] [--dry-run] [words...]` | Refresh current words' videos, never bringing back banned ones |
 | `npm run review-subtitles -- [--all] [--regenerate <id,id…\|all>] [--ban <id,id…>] [--dismiss <id,id…>] [--dry-run]` | Review subtitle reports sent from the app ([Subtitle reports](#subtitle-reports)) |
-| `npm run top-up-clips -- (--lang <code> <words...> \| --all [--lang <code>]) [--no-youtube] [--dry-run]` | Fill words up to 10 clips without clearing the search cache: preferred channels first, then Qdrant, then YouTube |
+| `npm run top-up-clips -- (--lang <code> <words...> \| --all [--lang <code>]) [--no-youtube] [--dry-run]` | Fill words up to 15 clips without clearing the search cache: preferred channels first, then Qdrant, then YouTube |
 | `npm run cache-channels -- [--lang <code>] [--refresh] [--prune] [--dry-run]` | Cache random long videos from the preferred channels |
