@@ -375,3 +375,131 @@ Write BOTH fields entirely in ${languageName}${lang === 'pt' ? ', as spoken in B
     { temperature: 0.3, schemaName: 'flashcard_content' }
   );
 }
+
+// Ambientes para que las historias no se parezcan entre sí.
+export const STORY_SETTINGS = [
+  'a busy morning at home', 'a trip to the market', 'a weekend with friends', 'a rainy afternoon',
+  'a first day at a new job', 'a family dinner', 'a bus or train ride', 'a small misunderstanding',
+  'a birthday party', 'a visit to the beach', 'a night out in the city', 'a phone call with an old friend',
+  'a day at school', 'a trip to the countryside', 'cooking something new', 'a lost object',
+  'moving to a new apartment', 'a funny moment with a neighbor', 'a football match', 'a short holiday'
+];
+
+/**
+ * Historia corta para el juego "Completa la historia", en el idioma que se aprende. Cada uso de
+ * las palabras va marcado con [[palabra]] y escrito EXACTAMENTE igual (luego será un hueco).
+ * El texto se valida en stories.js.
+ */
+export function generateStory({ lang, words, setting, minWords = 60, maxWords = 120 }) {
+  const languageName = LANGUAGE_NAMES[lang] || lang;
+  const list = words.map((word) => `"${word}"`).join(', ');
+  return generateJson(
+    `You write short, engaging stories for someone learning ${languageName}${lang === 'pt' ? ' as spoken in Brazil' : ''}. The learner will later fill in the blanks.
+Write ONE short story entirely in ${languageName}, between ${minWords} and ${maxWords} words, about ${setting || 'an everyday situation'}.
+It must use ALL of these words: ${list}.
+Rules:
+- Use each of those words at least once, written EXACTLY as given: same spelling, same accents, no plural, no conjugation, no other form. Build the sentences so the exact form is natural.
+- Every time you use one of those words, wrap it in double square brackets, like [[${words[0]}]]. Never use double square brackets for anything else.
+- The meaning of each word must be clear from the context, in its real everyday sense. Each word must fit the situation logically, the way a native speaker would really use it; never force a word into an odd or absurd role. The story must be coherent and believable.
+- Simple, natural, everyday language a native speaker would use. A small plot with a beginning and an end. No dialogue tags in other languages, no translations, no notes.
+- "title": a short title (max 6 words) in ${languageName}, without the bracketed words.`,
+    {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        story: { type: 'string' }
+      },
+      required: ['title', 'story']
+    },
+    { temperature: 0.9, schemaName: 'fill_story' }
+  );
+}
+
+/**
+ * Pistas para "Adivina la palabra", de la más difícil a la más fácil, todas en el idioma de la
+ * palabra y SIN mencionarla (se vuelve a comprobar en wordClues.js).
+ */
+export function generateWordClues({ word, lang }) {
+  const languageName = LANGUAGE_NAMES[lang] || lang;
+  return generateJson(
+    `You create clues for a word-guessing game for someone learning ${languageName}${lang === 'pt' ? ' as spoken in Brazil' : ''}.
+Secret word: "${word}"
+Write every clue entirely in ${languageName}. NEVER write the secret word, any form of it, or a word that contains it. Use simple, everyday language.
+- "associations": 3 single words that a native speaker associates with it (hard clue: related things, places, feelings; not synonyms).
+- "category": one short sentence saying what kind of thing it is or when it is used, without defining it exactly.
+- "synonyms": up to 3 synonyms or very close expressions (empty list if there are none).
+- "opposite": one antonym, or "" if there is none.
+- "definition": a clear, simple definition, the way a friend would explain it.
+- "sentence": a natural everyday sentence that uses the word, with the word replaced by "___".
+- "known": false if you are not sure what the word means (then leave the rest empty).`,
+    {
+      type: 'object',
+      properties: {
+        known: { type: 'boolean' },
+        associations: { type: 'array', items: { type: 'string' } },
+        category: { type: 'string' },
+        synonyms: { type: 'array', items: { type: 'string' } },
+        opposite: { type: 'string' },
+        definition: { type: 'string' },
+        sentence: { type: 'string' }
+      },
+      required: ['known', 'associations', 'category', 'synonyms', 'opposite', 'definition', 'sentence']
+    },
+    { temperature: 0.4, schemaName: 'word_clues' }
+  );
+}
+
+/** Artículos de la Wikipedia en inglés cuya imagen principal ilustra mejor la palabra. */
+export function generateImageQueries({ word, lang }) {
+  const languageName = LANGUAGE_NAMES[lang] || lang;
+  return generateJson(
+    `A language learning app shows a small reference picture on the flashcard of the ${languageName} word "${word}".
+- "articles": up to 3 exact titles of English Wikipedia articles whose main photo best shows what the word means, best first. Prefer concrete, visual subjects: for an object, the object; for an action, the action (e.g. "Nap", "Takeoff"); for a feeling or abstract idea, the article about it or a scene that evokes it.
+- "search": 2 to 4 English words to search for a photo of it on Wikimedia Commons.`,
+    {
+      type: 'object',
+      properties: {
+        articles: { type: 'array', items: { type: 'string' } },
+        search: { type: 'string' }
+      },
+      required: ['articles', 'search']
+    },
+    { temperature: 0.2, schemaName: 'image_queries' }
+  );
+}
+
+/**
+ * Revisa una frase del alumno con la palabra objetivo: si es correcta, si suena natural y
+ * cómo lo diría un nativo. Las explicaciones van en el idioma de la interfaz.
+ */
+export function reviewLearnerSentence({ word, sentence, lang, uiLang }) {
+  const languageName = LANGUAGE_NAMES[lang] || lang;
+  const uiName = LANGUAGE_NAMES[uiLang] || uiLang;
+  return generateJson(
+    `You are a friendly, honest ${languageName} tutor${lang === 'pt' ? ' (Brazilian Portuguese)' : ''}. The learner speaks ${uiName}.
+The learner had to write (or say aloud, transcribed by speech recognition, so ignore missing punctuation and capitalization) a sentence in ${languageName} using the word "${word}".
+Learner sentence: "${sentence}"
+Evaluate it:
+- "usesWord": true if it uses "${word}" or a correct form of it (conjugated, plural...).
+- "correct": true if it is grammatically correct.
+- "verdict": "natural" (a native would say it like this), "understandable" (correct or almost, but a native would say it differently), "unnatural" (odd or wrong usage), or "wrong" (does not make sense or does not use the word).
+- "score": 0-100 for how natural it sounds.
+- "feedback": 1-3 short, encouraging sentences in ${uiName} explaining what is good and what to change (word usage, grammar, register). Be specific.
+- "corrected": the learner's sentence with only the necessary fixes, in ${languageName} (same as the original if nothing to fix).
+- "alternatives": 1 or 2 ways a native speaker would naturally say the same idea in ${languageName}, using "${word}".`,
+    {
+      type: 'object',
+      properties: {
+        usesWord: { type: 'boolean' },
+        correct: { type: 'boolean' },
+        verdict: { type: 'string', enum: ['natural', 'understandable', 'unnatural', 'wrong'] },
+        score: { type: 'number' },
+        feedback: { type: 'string' },
+        corrected: { type: 'string' },
+        alternatives: { type: 'array', items: { type: 'string' } }
+      },
+      required: ['usesWord', 'correct', 'verdict', 'score', 'feedback', 'corrected', 'alternatives']
+    },
+    { temperature: 0.2, schemaName: 'sentence_review' }
+  );
+}

@@ -330,6 +330,24 @@ export async function fetchFlashcardContent({ word, lang, signal }) {
   return { meaning: data.meaning, example: data.example };
 }
 
+/**
+ * Historias de "Completa la historia" con palabras de la bóveda: { id, title, text, words }.
+ * En `text`, cada palabra de la historia va marcada como [[palabra]].
+ */
+export async function fetchStories({ lang, words, priorityWords = [], signal }) {
+  const res = await fetch(`${API_BASE_URL}/api/stories`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lang, words, priorityWords }),
+    signal
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !Array.isArray(data?.stories)) {
+    throw Object.assign(new Error(data?.error || `Error HTTP ${res.status}`), { status: res.status });
+  }
+  return data.stories.filter((story) => typeof story?.text === 'string' && Array.isArray(story.words));
+}
+
 export async function lookupWord({ word, targetLang, uiLang, sentenceContext = '' }) {
   if (!word) return null;
 
@@ -375,54 +393,51 @@ export async function lookupWord({ word, targetLang, uiLang, sentenceContext = '
   }
 }
 
-export async function evaluateSentence({ word, sentence, targetLang, uiLang }) {
-  const endpoint = `${API_BASE_URL}/api/evaluate`;
-
-  if (isDev) {
-    console.info('[Lingua:API] Evaluando frase ->', { word, sentence, targetLang, uiLang });
-  }
-
-  try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ word, sentence, targetLang, uiLang }),
-    });
-
-    const data = await res.json().catch(() => null);
-
-    if (!res.ok) {
-      if (isDev) {
-        console.warn('[Lingua:API] /api/evaluate no disponible o con error:', res.status, data);
-      }
-      const containsWord =
-        typeof sentence === 'string' &&
-        typeof word === 'string' &&
-        sentence.toLowerCase().includes(word.toLowerCase());
-
-      return {
-        score: containsWord ? 85 : 55,
-        feedback: containsWord
-          ? `Buen intento usando "${word}".`
-          : `Intenta incluir explícitamente la palabra "${word}" en tu oración.`,
-        alternative: sentence,
-      };
-    }
-
-    return data;
-  } catch (err) {
-    if (isDev) {
-      console.warn('[Lingua:API] Falló evaluateSentence (usando respaldo):', err.message);
-    }
-    return {
-      score: 75,
-      feedback: 'Evaluación local de respaldo mientras conectas el endpoint /api/evaluate.',
-      alternative: sentence,
-    };
-  }
+async function getJson(path, params, signal) {
+  const res = await fetch(`${API_BASE_URL}${path}?${new URLSearchParams(params)}`, { signal });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) throw Object.assign(new Error(data?.error || `Error HTTP ${res.status}`), { status: res.status });
+  return data;
 }
 
-export const evaluateSentenceWithGroq = evaluateSentence;
+const generatedCache = new Map(); // "ruta|idioma|palabra" -> Promise (durante la sesión)
+
+function getGenerated(path, word, lang) {
+  const key = `${path}|${lang}|${word.toLocaleLowerCase()}`;
+  if (!generatedCache.has(key)) {
+    const task = getJson(path, { word, lang });
+    task.catch(() => generatedCache.delete(key));
+    generatedCache.set(key, task);
+  }
+  return generatedCache.get(key);
+}
+
+/** Pistas de "Adivina la palabra" (en el idioma de la palabra), generadas una vez y compartidas. */
+export function fetchWordClues({ word, lang }) {
+  return getGenerated('/api/word-clues', word, lang);
+}
+
+/** Imágenes de referencia de una palabra: { images: [{ thumb, title, page }] } (Wikimedia). */
+export function fetchWordImages({ word, lang }) {
+  return getGenerated('/api/word-images', word, lang);
+}
+
+/**
+ * Revisión con IA de una frase del alumno: { usesWord, correct, verdict, score, feedback,
+ * corrected, alternatives }.
+ */
+export async function reviewSentence({ word, sentence, lang, uiLang, signal }) {
+  const res = await fetch(`${API_BASE_URL}/api/review-sentence`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ word, sentence, lang, uiLang }),
+    signal
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.verdict) throw Object.assign(new Error(data?.error || `Error HTTP ${res.status}`), { status: res.status });
+  return data;
+}
+
 
 export async function generateClips({ word, targetLang, uiLang }) {
   const res = await fetch(`${API_BASE_URL}/api/generate-clips`, {

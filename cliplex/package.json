@@ -15,6 +15,7 @@
     "cache-channels": "node server/scripts/cacheChannels.js",
     "top-up-clips": "node server/scripts/topUpClips.js",
     "warm-search-results": "node server/scripts/warmSearchResults.js",
+    "generate-stories": "node server/scripts/generateStories.js",
     "review-subtitles": "node server/scripts/reviewSubtitles.js",
     "test": "node --test \"server/tests/**/*.test.js\""
   },

@@ -10,7 +10,10 @@ import { getBlockedChannels, isChannelBlocked } from './services/blockedChannels
 import { logYouTubeNetworkConfig } from './services/youtubeNetwork.js';
 import { resolveAppLanguage } from './services/languagePolicy.js';
 import { FLASHCARD_LANGUAGES, getFlashcardContent, isValidFlashcardWord } from './services/flashcardContent.js';
-import { isGroqConfigured } from './services/groqService.js';
+import { STORY_LANGUAGES, getStoriesForVault } from './services/stories.js';
+import { isGroqConfigured, reviewLearnerSentence } from './services/groqService.js';
+import { getWordClues } from './services/wordClues.js';
+import { getWordImages } from './services/wordImages.js';
 import { TRANSLATION_LANGUAGES, getLineTranslations, normalizeTranslationLines } from './services/subtitleTranslation.js';
 import {
   AUDIO_CONTENT_TYPES,
@@ -542,6 +545,108 @@ app.get('/api/flashcard-content', async (req, res) => {
     console.error('[Server] Error en /api/flashcard-content:', err?.message || err);
     if (err?.retryAfterMs) res.set('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
     return res.status(status).json({ error: 'No se pudo generar el contenido de la tarjeta.' });
+  }
+});
+
+// Contenido generado una vez por palabra (pistas, imágenes): lo guardado se sirve siempre; solo
+// lo nuevo cuenta para el límite de Groq.
+function readWordQuery(req, res) {
+  const word = typeof req.query.word === 'string' ? req.query.word.trim() : '';
+  const lang = resolveAppLanguage(req.query.lang ?? '');
+  if (!FLASHCARD_LANGUAGES.includes(lang)) {
+    res.status(400).json({ error: 'Idioma no soportado' });
+    return null;
+  }
+  if (!isAcceptableWord(word)) {
+    res.status(400).json({ error: 'Palabra inválida' });
+    return null;
+  }
+  return { word, lang };
+}
+
+async function serveGenerated(req, res, getContent, label) {
+  const query = readWordQuery(req, res);
+  if (!query) return;
+  try {
+    let content;
+    try {
+      content = await getContent(query.word, query.lang, { canGenerate: false });
+    } catch (error) {
+      if (error?.status !== 503) throw error;
+      const allowance = rateLimits.groq.consume(getClientKey(req));
+      if (!allowance.allowed) return sendRateLimited(res, allowance, rateLimits.groq.name);
+      content = await getContent(query.word, query.lang, { canGenerate: isGroqConfigured() });
+    }
+    return res.json({ word: query.word, lang: query.lang, ...content });
+  } catch (err) {
+    const status = [429, 503, 504].includes(err?.status) ? err.status : 502;
+    console.error(`[Server] Error en ${label}:`, err?.message || err);
+    if (err?.retryAfterMs) res.set('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
+    return res.status(status).json({ error: 'No se pudo generar el contenido.' });
+  }
+}
+
+app.get('/api/word-clues', (req, res) => serveGenerated(req, res, getWordClues, '/api/word-clues'));
+app.get('/api/word-images', (req, res) => serveGenerated(req, res, getWordImages, '/api/word-images'));
+
+// Revisión de una frase del alumno con una palabra (juego "Tu frase").
+const MAX_REVIEW_SENTENCE_LENGTH = 300;
+app.post('/api/review-sentence', async (req, res) => {
+  const lang = resolveAppLanguage(req.body?.lang ?? '');
+  const uiLang = resolveAppLanguage(req.body?.uiLang ?? 'es') || 'es';
+  const word = typeof req.body?.word === 'string' ? req.body.word.trim() : '';
+  const sentence = typeof req.body?.sentence === 'string' ? req.body.sentence.replace(/\s+/g, ' ').trim() : '';
+  if (!FLASHCARD_LANGUAGES.includes(lang) || !isAcceptableWord(word)) {
+    return res.status(400).json({ error: 'Palabra o idioma inválidos' });
+  }
+  if (!sentence || sentence.length > MAX_REVIEW_SENTENCE_LENGTH) {
+    return res.status(400).json({ error: `Escribe una frase de hasta ${MAX_REVIEW_SENTENCE_LENGTH} caracteres.` });
+  }
+  if (!isGroqConfigured()) return res.status(503).json({ error: 'La revisión con IA no está disponible.' });
+  const allowance = rateLimits.groq.consume(getClientKey(req));
+  if (!allowance.allowed) return sendRateLimited(res, allowance, rateLimits.groq.name);
+  try {
+    const review = await reviewLearnerSentence({ word, sentence, lang, uiLang });
+    return res.json({
+      ...review,
+      score: Math.max(0, Math.min(100, Math.round(review.score))),
+      alternatives: (review.alternatives || []).filter(Boolean).slice(0, 2)
+    });
+  } catch (err) {
+    const status = [429, 503, 504].includes(err?.status) ? err.status : 502;
+    console.error('[Server] Error en /api/review-sentence:', err?.message || err);
+    if (err?.retryAfterMs) res.set('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
+    return res.status(status).json({ error: 'No se pudo revisar la frase.' });
+  }
+});
+
+// Historias para "Completa la historia": las guardadas que usan palabras de la bóveda y, si no
+// hay suficientes, alguna nueva generada con Groq (cuenta para el límite de Groq).
+const MAX_STORY_VAULT_WORDS = 300;
+app.post('/api/stories', async (req, res) => {
+  const lang = resolveAppLanguage(req.body?.lang ?? '');
+  if (!STORY_LANGUAGES.includes(lang)) {
+    return res.status(400).json({ error: 'Idioma no soportado' });
+  }
+  const clean = (list) => (Array.isArray(list) ? list : [])
+    .filter((word) => typeof word === 'string')
+    .map((word) => word.trim())
+    .filter(isAcceptableWord)
+    .slice(0, MAX_STORY_VAULT_WORDS);
+  const words = clean(req.body?.words);
+  if (words.length < 2) {
+    return res.status(400).json({ error: 'Hacen falta al menos 2 palabras.' });
+  }
+  const clientKey = getClientKey(req);
+  try {
+    const stories = await getStoriesForVault(lang, words, {
+      priorityWords: clean(req.body?.priorityWords),
+      allowGenerate: (units) => isGroqConfigured() && rateLimits.groq.consume(clientKey, units).allowed
+    });
+    return res.json({ lang, stories });
+  } catch (err) {
+    console.error('[Server] Error en /api/stories:', err?.message || err);
+    return res.status(502).json({ error: 'No se pudieron cargar las historias.' });
   }
 });
 

@@ -233,6 +233,21 @@ export default function useVault(profileId, migrationProfileId = profileId) {
     }));
   }, [setVaults]);
 
+  // Imagen de la tarjeta elegida por el usuario: { thumb, title, page } (de Wikimedia),
+  // { dataUrl } (subida), { hidden: true } (sin imagen) o null para volver a la automática.
+  const setWordImage = useCallback((word, language, image) => {
+    setVaults((current) => ({
+      ...current,
+      [language]: (current[language] || []).map((item) => {
+        if (item.word.toLowerCase() !== word.toLowerCase()) return item;
+        if (image) return { ...item, image: { ...image, updatedAt: new Date().toISOString() } };
+        const rest = { ...item };
+        delete rest.image;
+        return rest;
+      })
+    }));
+  }, [setVaults]);
+
   // Guarda el contenido generado por IA (significado y ejemplo en el idioma de la palabra).
   // Va aparte de `card`: si el usuario ya editó la tarjeta, su versión sigue mandando.
   const setGeneratedCard = useCallback((word, language, content) => {
@@ -262,6 +277,7 @@ export default function useVault(profileId, migrationProfileId = profileId) {
     vaults,
     seedStarterWords,
     updateWordCard,
+    setWordImage,
     setGeneratedCard,
     toggleVault,
     addWord,

@@ -1,6 +1,7 @@
 // Orden del feed y retos de aprendizaje activo. Funciones puras (sin React), probadas con
 // `node --test` (server/tests/feedMix.test.js).
 import { getCardContent, getWordKey } from './flashcards.js';
+import { splitBySeen } from './recentlyWatched.js';
 
 export const CHALLENGE_FREQUENCIES = [0, 3, 5, 8];
 export const DEFAULT_CHALLENGE_EVERY = 5;
@@ -24,8 +25,20 @@ function keywordOf(clip) {
  * ya aparecen todas, en vez de ver 15 clips de una antes de pasar a la siguiente.
  * Dentro de cada palabra se respeta el orden recibido. Evita, si puede, que la última palabra
  * de una ronda sea la primera de la siguiente.
+ * Con `seenAt` (clave → fecha) y `getKey`, los clips vistos recientemente quedan al final.
  */
-export function interleaveByWord(clips, { statuses = {}, random = Math.random } = {}) {
+export function interleaveByWord(clips, { statuses = {}, random = Math.random, seenAt, getKey } = {}) {
+  // Los vistos recientemente van al final de la cola (intercalados igual, del más antiguo al
+  // más reciente), para dar variedad sin descartarlos.
+  if (seenAt && getKey) {
+    const { fresh, seen } = splitBySeen(clips, seenAt, getKey);
+    if (seen.length) {
+      return [
+        ...interleaveByWord(fresh, { statuses, random }),
+        ...interleaveByWord(seen, { statuses, random })
+      ];
+    }
+  }
   const groups = new Map();
   clips.forEach((clip) => {
     const key = keywordOf(clip);

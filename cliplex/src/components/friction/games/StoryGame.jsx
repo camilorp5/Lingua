@@ -1,0 +1,212 @@
+import { useEffect, useMemo, useState } from 'react';
+import GameShell, { GameOver, gameButton, gameSecondaryButton } from './GameShell.jsx';
+import { fetchStories } from '../../../services/apiClient.js';
+import { shuffle } from '../../../utils/games/gameWords.js';
+import { gradeStory, parseStory, storyPlainText } from '../../../utils/games/story.js';
+
+const GRADE_STYLES = {
+  exact: 'border-emerald-400 bg-emerald-500/15 text-emerald-200',
+  accents: 'border-amber-400 bg-amber-500/15 text-amber-200',
+  wrong: 'border-rose-400 bg-rose-500/15 text-rose-200'
+};
+
+function keyOf(word) {
+  return String(word || '').normalize('NFC').trim().toLocaleLowerCase();
+}
+
+/**
+ * Completa la historia: historias cortas en el idioma que se aprende, escritas con 2–4 palabras
+ * de la bóveda. Esas palabras quedan en blanco y hay que escribirlas: recordarlas en contexto.
+ * Las historias vienen del servidor (guardadas en Qdrant y compartidas); si no hay bastantes
+ * con estas palabras, el servidor crea alguna nueva.
+ */
+export default function StoryGame({ entries, statuses = {}, lang, onResult, onBack, onPlaySentence }) {
+  const [request, setRequest] = useState(0);
+  const [state, setState] = useState({ status: 'loading', stories: [], error: '' });
+  const [index, setIndex] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [grades, setGrades] = useState(null);
+  const [showBank, setShowBank] = useState(false);
+  const [score, setScore] = useState({ correct: 0, total: 0 });
+
+  const words = useMemo(() => entries.map((entry) => entry.word), [entries]);
+  const keyByWord = useMemo(() => new Map(entries.map((entry) => [keyOf(entry.word), entry.key])), [entries]);
+  // Las que más cuestan (rojas y amarillas) tienen preferencia si hay que escribir historias nuevas.
+  const [priorityWords] = useState(() => entries
+    .filter((entry) => statuses[entry.key] === 'red' || statuses[entry.key] === 'yellow')
+    .map((entry) => entry.word));
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchStories({ lang, words, priorityWords, signal: controller.signal })
+      .then((stories) => setState({ status: 'ready', stories: shuffle(stories), error: '' }))
+      .catch((error) => {
+        if (error.name === 'AbortError') return;
+        setState({
+          status: 'error',
+          stories: [],
+          error: error.status === 429
+            ? 'Has creado muchas historias en poco tiempo. Prueba de nuevo en un rato.'
+            : 'No se pudieron cargar las historias. Revisa tu conexión e inténtalo otra vez.'
+        });
+      });
+    return () => controller.abort();
+  }, [lang, priorityWords, request, words]);
+
+  const story = state.stories[index];
+  const segments = useMemo(() => (story ? parseStory(story.text, words) : []), [story, words]);
+  const blanks = segments.filter((segment) => segment.type === 'blank');
+  const bank = useMemo(() => shuffle([...new Map(
+    segments.filter((segment) => segment.type === 'blank').map((segment) => [keyOf(segment.word), segment.word.toLocaleLowerCase()])
+  ).values()]), [segments]);
+  const finished = state.status === 'ready' && index >= state.stories.length;
+
+  function restart() {
+    setState({ status: 'loading', stories: [], error: '' });
+    setRequest((value) => value + 1);
+    setIndex(0);
+    setAnswers({});
+    setGrades(null);
+    setShowBank(false);
+    setScore({ correct: 0, total: 0 });
+  }
+
+  function check() {
+    const result = gradeStory(segments, answers);
+    setGrades(result);
+    let correct = 0;
+    blanks.forEach((segment) => {
+      const ok = result[segment.id] !== 'wrong';
+      if (ok) correct += 1;
+      onResult?.(keyByWord.get(keyOf(segment.word)) || keyOf(segment.word), ok);
+    });
+    setScore((value) => ({ correct: value.correct + correct, total: value.total + blanks.length }));
+  }
+
+  function next() {
+    setIndex((value) => value + 1);
+    setAnswers({});
+    setGrades(null);
+    setShowBank(false);
+  }
+
+  const subtitle = state.status === 'loading'
+    ? 'Buscando historias…'
+    : finished ? 'Partida terminada' : story ? `Historia ${index + 1} de ${state.stories.length}` : '';
+
+  return (
+    <GameShell icon="📖" title="Completa la historia" subtitle={subtitle} onBack={onBack} onRestart={restart}>
+      {state.status === 'loading' && (
+        <section className="flex flex-col items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center">
+          <span className="text-3xl animate-pulse">📖</span>
+          <p className="text-sm text-slate-300">Buscando historias con tus palabras…</p>
+          <p className="text-[11px] text-slate-500">Si no hay suficientes, se escriben nuevas (puede tardar unos segundos).</p>
+        </section>
+      )}
+
+      {state.status === 'error' && (
+        <section className="flex flex-col items-center gap-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-5 text-center">
+          <p className="text-sm text-rose-200">{state.error}</p>
+          <button type="button" onClick={restart} className={gameButton}>Reintentar</button>
+        </section>
+      )}
+
+      {state.status === 'ready' && !state.stories.length && (
+        <section className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-5 text-center">
+          <p className="text-sm text-slate-300">Todavía no hay historias con tus palabras. Prueba de nuevo en un rato.</p>
+          <button type="button" onClick={restart} className={gameButton}>Reintentar</button>
+        </section>
+      )}
+
+      {finished && state.stories.length > 0 && (
+        <GameOver
+          title={`${score.correct} de ${score.total} huecos correctos`}
+          detail="Las palabras con tilde mal puesta cuentan como bien, pero fíjate en la corrección."
+          onRestart={restart}
+          onBack={onBack}
+        />
+      )}
+
+      {story && !finished && (
+        <section className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
+          {story.title && <h3 className="text-base font-black text-white">{story.title}</h3>}
+          <p className="text-xs text-slate-400">Escribe en cada hueco la palabra de tu bóveda que falta.</p>
+
+          <div className="whitespace-pre-wrap text-[15px] leading-9 text-slate-100">
+            {segments.map((segment, position) => {
+              if (segment.type === 'text') return <span key={position}>{segment.value}</span>;
+              if (segment.type === 'word') return <strong key={position} className="font-semibold text-indigo-200">{segment.value}</strong>;
+              const grade = grades?.[segment.id];
+              const width = `${Math.max(4, [...segment.word].length) + 2}ch`;
+              return (
+                <span key={position} className="inline-flex flex-col align-baseline">
+                  <input
+                    type="text"
+                    value={answers[segment.id] || ''}
+                    disabled={Boolean(grades)}
+                    onChange={(event) => setAnswers((current) => ({ ...current, [segment.id]: event.target.value }))}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-label={`Hueco ${segment.id}`}
+                    style={{ width }}
+                    className={`mx-0.5 rounded-md border-b-2 px-1.5 py-0.5 text-center text-[15px] font-bold leading-6 outline-none ${
+                      grade ? GRADE_STYLES[grade] : 'border-amber-400 bg-slate-950 text-amber-200 focus:bg-slate-800'
+                    }`}
+                  />
+                  {grade && grade !== 'exact' && (
+                    <span className={`-mt-1 text-center text-[11px] font-bold leading-4 ${grade === 'wrong' ? 'text-rose-300' : 'text-amber-300'}`}>
+                      {segment.word}
+                    </span>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+
+          {!grades && (
+            showBank ? (
+              <div className="flex flex-wrap gap-1.5 rounded-xl border border-dashed border-slate-700 bg-slate-950 p-2">
+                {bank.map((word) => (
+                  <span key={word} className="rounded-lg bg-slate-800 px-2.5 py-1 text-sm font-semibold text-slate-200">{word}</span>
+                ))}
+              </div>
+            ) : (
+              <button type="button" onClick={() => setShowBank(true)} className={`${gameSecondaryButton} self-start`}>
+                💡 Ver las palabras
+              </button>
+            )
+          )}
+
+          {grades ? (
+            <>
+              <p className="text-sm font-bold text-slate-200">
+                {blanks.filter((segment) => grades[segment.id] !== 'wrong').length} de {blanks.length} correctas
+              </p>
+              <div className="flex gap-2">
+                {onPlaySentence && (
+                  <button type="button" onClick={() => onPlaySentence(storyPlainText(story.text))} className={gameSecondaryButton}>
+                    🔊 Escuchar
+                  </button>
+                )}
+                <button type="button" onClick={next} className={`${gameButton} flex-1`}>
+                  {index + 1 < state.stories.length ? 'Siguiente historia →' : 'Ver resultado'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={check}
+              disabled={blanks.some((segment) => !answers[segment.id]?.trim())}
+              className={gameButton}
+            >
+              Comprobar
+            </button>
+          )}
+        </section>
+      )}
+    </GameShell>
+  );
+}

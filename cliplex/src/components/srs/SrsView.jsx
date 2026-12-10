@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import FlashcardEditor from './FlashcardEditor.jsx';
+import useWordImage from '../../hooks/useWordImage.js';
 import { getCardContent, getWordKey } from '../../utils/flashcards.js';
 
 function pickRandomKey(words, excludeKey) {
@@ -10,7 +11,7 @@ function pickRandomKey(words, excludeKey) {
   return getWordKey(candidates[Math.floor(Math.random() * candidates.length)]);
 }
 
-function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry }) {
+function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry, image }) {
   const faceClass = 'srs-face absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-3xl border p-6 text-center [backface-visibility:hidden]';
 
   return (
@@ -30,6 +31,16 @@ function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry }) {
           <span className="text-[11px] text-slate-500">Toca para ver el significado</span>
         </div>
         <div className={`${faceClass} border-indigo-500/30 bg-gradient-to-br from-indigo-950 to-slate-950 [transform:rotateY(180deg)]`}>
+          {image && (
+            <img
+              src={image.src}
+              alt=""
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={(event) => { event.currentTarget.style.display = 'none'; }}
+              className="aspect-square h-[clamp(2.5rem,10cqh,4.5rem)] shrink-0 rounded-xl border border-indigo-500/30 object-cover"
+            />
+          )}
           <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300">Significado</span>
           <p className={`break-words text-lg font-bold ${content.meaning ? 'text-white' : 'italic text-slate-500'}`}>
             {content.meaning || {
@@ -68,7 +79,7 @@ function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry }) {
   );
 }
 
-export default function SrsView({ words, languageName, translations, getCardStatus, onRetryCard, onSaveCard, onSpeak, onGoToVault, hiddenWordKeys }) {
+export default function SrsView({ words, lang, languageName, translations, getCardStatus, onRetryCard, onSaveCard, onSetImage, onSpeak, onGoToVault, hiddenWordKeys }) {
   // Palabras en verde en la evaluación semanal: descansan (no salen en la práctica).
   const practiceWords = hiddenWordKeys?.size
     ? words.filter((word) => !hiddenWordKeys.has(getWordKey(word)))
@@ -82,6 +93,8 @@ export default function SrsView({ words, languageName, translations, getCardStat
   // Si la palabra en práctica ya no está en la bóveda, se usa la primera disponible.
   const practiceWord = practiceWords.find((word) => getWordKey(word) === practiceKey) || practiceWords[0];
   const practiceContent = practiceWord ? getCardContent(practiceWord) : null;
+  // Imagen de referencia (automática de Wikimedia, o la que eligió/subió el usuario).
+  const { image: practiceImage } = useWordImage(practiceWord?.word, lang, practiceWord?.image, { enabled: mode === 'practice' });
   const incompleteCount = words.filter((word) => {
     const content = getCardContent(word);
     return !content.meaning || !content.example;
@@ -151,6 +164,7 @@ export default function SrsView({ words, languageName, translations, getCardStat
                 onFlip={() => setFlipped((current) => !current)}
                 onSpeak={() => onSpeak(practiceWord.word, practiceContent.front)}
                 onRetry={() => onRetryCard(practiceWord.word)}
+                image={practiceImage}
               />
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -192,6 +206,8 @@ export default function SrsView({ words, languageName, translations, getCardStat
               editingKey={editingKey}
               onEditingKeyChange={setEditingKey}
               onSaveCard={onSaveCard}
+              lang={lang}
+              onSetImage={onSetImage}
             />
           )}
         </>

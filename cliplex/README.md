@@ -226,7 +226,7 @@ ClipLex stores data in five places. This is what each one holds and how to clear
 | --- | --- | --- |
 | **Qdrant** (`QDRANT_COLLECTION`) | Downloaded transcripts, by video ID | Per word: `warm-cache -- --refresh`. Banned videos: `refresh-videos` |
 | **Qdrant** (`…-channels`, `…-banned`) | Preferred-channel videos; global ban list | `cache-channels -- --refresh` / `--prune`. The ban list is never cleared by the scripts |
-| **Qdrant** (`…-search-results`, `…-flashcards`) | Permanent copy of each word's finished clip list, and generated flashcard content. They survive Render deploys, so words that were searched once stay instant | Search results are deleted together with the local searches by `warm-cache -- --refresh`, `refresh-videos`, `cache-channels -- --refresh` and the admin purge endpoint |
+| **Qdrant** (`…-search-results`, `…-flashcards`, `…-stories`, `…-clues`, `…-images`) | Permanent copy of each word's finished clip list, generated flashcard content, the short stories of *Completa la historia*, the clues of *Adivina la palabra*, and each word's reference pictures (Wikimedia thumbnails chosen through Groq). They survive Render deploys, so words that were searched once stay instant | Search results are deleted together with the local searches by `warm-cache -- --refresh`, `refresh-videos`, `cache-channels -- --refresh` and the admin purge endpoint |
 | **Local file** `server/cache/clip-cache.json` | Searches (30 days; "not found" 6 hours), word variants and flashcard content (180 days), per-device blocks, resolved channels | Per word: `warm-cache -- --refresh`. Everything: stop the server and delete the file. `top-up-clips` only adds clips, it never clears |
 | **Browser** `localStorage` | Vault, the device profile (random ID, no login), last-session settings (language to learn, interface language), deleted videos | Developer tools → Application → Local Storage. Deleting it erases your vault |
 
@@ -304,6 +304,7 @@ For a separately hosted frontend, set `VITE_API_BASE_URL` to the API origin at b
 | `npm run review-subtitles -- [--all] [--regenerate <id,id…\|all>] [--ban <id,id…>] [--dismiss <id,id…>] [--dry-run]` | Review subtitle reports sent from the app ([Subtitle reports](#subtitle-reports)) |
 | `npm run top-up-clips -- (--lang <code> <words...> \| --all [--lang <code>]) [--no-youtube] [--dry-run]` | Fill words up to 15 clips without clearing the search cache: preferred channels first, then Qdrant, then YouTube |
 | `npm run warm-search-results -- [--lang <code>] [--force]` | Save the finished clip list of every word that has stored videos to Qdrant, without YouTube. Run it after changing the search logic or `SEARCH_CACHE_VERSION` |
+| `npm run generate-stories -- [--lang <code>] [--count 50]` | Write short stories for the *Completa la historia* game with Groq (2–4 words that already have videos per story) and save them to Qdrant, up to `--count` per language. Incremental; the server also writes new ones on demand when a vault has too few |
 | `npm run cache-channels -- [--lang <code>] [--refresh] [--prune] [--dry-run]` | Cache random long videos from the preferred channels |
 
 ## Security limits

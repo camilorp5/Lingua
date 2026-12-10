@@ -11,7 +11,6 @@ import VaultView from './components/vault/VaultView.jsx';
 import EvaluationView from './components/evaluation/EvaluationView.jsx';
 import { UI_TRANSLATIONS } from './config/translations.js';
 import { LANGUAGES } from './config/languages.js';
-import { containsHangul } from '../shared/hangul.js';
 import useBlockedVideos from './hooks/useBlockedVideos.js';
 import useVault from './hooks/useVault.js';
 import useCardGeneration from './hooks/useCardGeneration.js';
@@ -23,7 +22,10 @@ import useWeeklyEvaluation from './hooks/useWeeklyEvaluation.js';
 import { limitClipsForStatus, sortByFeedPriority } from './utils/weeklyEvaluation.js';
 import { bringWordCloser, interleaveByWord } from './utils/feedMix.js';
 import useDailyProgress from './hooks/useDailyProgress.js';
-import { blockClip, evaluateSentence, fetchWordClips, importVideo, prefetchWordClips, reportClipSubtitles } from './services/apiClient.js';
+import useRecentlyWatched from './hooks/useRecentlyWatched.js';
+import { getReelClipKey } from './utils/reelClipKey.js';
+import { moveSeenToEnd } from './utils/recentlyWatched.js';
+import { blockClip, fetchWordClips, importVideo, prefetchWordClips, reportClipSubtitles } from './services/apiClient.js';
 import { playLocalPronunciation, preloadPronunciations, stopPronunciation } from './services/pronunciationAudio.js';
 
 const EMPTY_VAULT = [];
@@ -39,35 +41,6 @@ const FEED_RETRY_DELAY_MS = 5 * 60 * 1000;
 function getClipKey(clip) {
   return `${clip.videoId}:${clip.startSec || 0}`;
 }
-const PRACTICE_EXAMPLES = {
-  en: (word) => `I heard “${word}” in a conversation today.`,
-  es: (word) => `Hoy escuché “${word}” en una conversación.`,
-  pt: (word) => `Hoje ouvi “${word}” em uma conversa.`,
-  it: (word) => `Oggi ho sentito “${word}” in una conversazione.`,
-  de: (word) => `Heute habe ich „${word}“ in einem Gespräch gehört.`,
-  fr: (word) => `Aujourd’hui, j’ai entendu « ${word} » dans une conversation.`,
-  ko: (word) => `오늘 대화에서 “${word}”라는 말을 들었어요.`
-};
-
-function normalizePracticeText(value) {
-  return value.normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .normalize('NFC')
-    .toLocaleLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
-}
-
-function sentenceContainsWord(sentence, word) {
-  const normalizedSentence = normalizePracticeText(sentence || '');
-  const normalizedWord = normalizePracticeText(word || '');
-  if (!normalizedWord) return false;
-  // Coreano: la palabra lleva partículas pegadas ("사랑을"), basta con que empiece un token.
-  return containsHangul(normalizedWord)
-    ? ` ${normalizedSentence}`.includes(` ${normalizedWord}`)
-    : ` ${normalizedSentence} `.includes(` ${normalizedWord} `);
-}
-
 function shuffleClips(clips) {
   const shuffled = [...clips];
   for (let index = shuffled.length - 1; index > 0; index -= 1) {
@@ -113,15 +86,6 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [hideTranslation, setHideTranslation] = useState(lastSession.hideTranslation);
   const [selectedWordModal, setSelectedWordModal] = useState(null);
-  const [clozeInput, setClozeInput] = useState('');
-  const [clozeFeedback, setClozeFeedback] = useState(null);
-  const [selectedPracticeWord, setSelectedPracticeWord] = useState('');
-  const [isListeningSpeech, setIsListeningSpeech] = useState(false);
-  const [frictionError, setFrictionError] = useState('');
-  const [userSentence, setUserSentence] = useState('');
-  const [aiEvaluation, setAiEvaluation] = useState(null);
-  const [evaluationError, setEvaluationError] = useState('');
-  const [isEvaluatingSentence, setIsEvaluatingSentence] = useState(false);
   const [importUrl, setImportUrl] = useState('');
   const [importedLesson, setImportedLesson] = useState(null);
   const [importError, setImportError] = useState('');
@@ -130,10 +94,13 @@ export default function App() {
   const availableLanguages = LANGUAGES.filter(
     (language) => profileSettings.learningLanguages.includes(language.code)
   );
+  // Videos vistos en los últimos días: no se descartan, pero pasan al final de la cola.
+  const { getSeenAt, recordWatched } = useRecentlyWatched(activeProfileId);
   const { wordList, setWordList, isLoading, error: clipsError, loadWordClips } = useWordClips(
     targetLang,
     uiLang,
-    activeProfileId
+    activeProfileId,
+    getSeenAt
   );
   const {
     vaults,
@@ -143,6 +110,7 @@ export default function App() {
     removeWord,
     isWordInVault,
     updateWordCard,
+    setWordImage,
     setGeneratedCard,
     storageError
   } = useVault(activeProfileId);
@@ -167,15 +135,16 @@ export default function App() {
   const translations = UI_TRANSLATIONS[uiLang] || UI_TRANSLATIONS.es;
   const learningSettings = profileSettings.learning;
   const progress = useDailyProgress(activeProfileId, learningSettings.dailyGoal);
+  const recordClipWatched = progress.recordClipWatched;
+  const handleClipWatched = useCallback((clipKey) => {
+    recordClipWatched(clipKey);
+    recordWatched(clipKey);
+  }, [recordClipWatched, recordWatched]);
 
   const resetDeck = () => {
     setActiveWordIndex(0);
     setActiveClipIndex(0);
     activeFeedIndexRef.current = 0;
-    setClozeInput('');
-    setClozeFeedback(null);
-    setUserSentence('');
-    setAiEvaluation(null);
   };
 
   const currentWord = wordList[activeWordIndex];
@@ -192,19 +161,6 @@ export default function App() {
   const reportActiveFeedIndex = useCallback((index) => {
     activeFeedIndexRef.current = index;
   }, []);
-  const practiceWords = [...new Set([
-    ...wordList.map((item) => item.word),
-    ...vaultWords.map((item) => item.word),
-    ...visibleMixedClips.map((item) => item.keyword)
-  ].filter(Boolean))];
-  const practiceWord = practiceWords.includes(selectedPracticeWord)
-    ? selectedPracticeWord
-    : currentWord?.word || practiceWords[0] || '';
-  const practiceClips = [...currentWordClips, ...visibleMixedClips];
-  const exampleClip = practiceClips.find((item) => sentenceContainsWord(item.targetSentence, practiceWord));
-  const exampleSentence = exampleClip?.targetSentence
-    || PRACTICE_EXAMPLES[targetLang]?.(practiceWord)
-    || PRACTICE_EXAMPLES.en(practiceWord);
 
   useEffect(() => {
     if (!currentWord?.word || vaultWords.length > 0) return undefined;
@@ -261,7 +217,7 @@ export default function App() {
   function playClipAudio(textToSpeak, langCode = targetLang, speed = playbackSpeed, muteWord = false) {
     stopPronunciation();
     if (!('speechSynthesis' in window)) {
-      setFrictionError('Speech playback is not supported by this browser.');
+      console.warn('[Lingua] Este navegador no puede leer texto en voz alta.');
       return;
     }
 
@@ -277,63 +233,9 @@ export default function App() {
     utterance.onend = () => setIsPlaying(false);
     utterance.onerror = () => {
       setIsPlaying(false);
-      setFrictionError('The browser could not play this speech.');
+      console.warn('[Lingua] El navegador no pudo leer el texto en voz alta.');
     };
     window.speechSynthesis.speak(utterance);
-  }
-
-  function checkClozeAnswer(input = clozeInput) {
-    if (!practiceWord) return;
-    setClozeFeedback(normalizePracticeText(input) === normalizePracticeText(practiceWord)
-      ? 'correct'
-      : 'incorrect');
-  }
-
-  function handleVoiceInput() {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setFrictionError('Voice recognition is not supported by this browser. Type the word instead.');
-      return;
-    }
-
-    const recognition = new SpeechRecognition();
-    recognition.lang = LANGUAGES.find((language) => language.code === targetLang)?.speechLang || 'en-US';
-    recognition.interimResults = false;
-    recognition.onstart = () => {
-      setFrictionError('');
-      setIsListeningSpeech(true);
-    };
-    recognition.onend = () => setIsListeningSpeech(false);
-    recognition.onerror = (event) => {
-      setIsListeningSpeech(false);
-      setFrictionError(`Voice recognition failed: ${event.error}`);
-    };
-    recognition.onresult = (event) => {
-      const transcript = event.results[0][0].transcript.toLocaleLowerCase().trim();
-      setClozeInput(transcript);
-      checkClozeAnswer(transcript);
-    };
-    recognition.start();
-  }
-
-  async function evaluateSentenceWithAI() {
-    if (!userSentence.trim() || !practiceWord) return;
-    setIsEvaluatingSentence(true);
-    setAiEvaluation(null);
-    setEvaluationError('');
-    try {
-      const result = await evaluateSentence({
-        sentence: userSentence,
-        word: practiceWord,
-        targetLang,
-        uiLang
-      });
-      setAiEvaluation(result);
-    } catch (error) {
-      setEvaluationError(error.message);
-    } finally {
-      setIsEvaluatingSentence(false);
-    }
   }
 
   // Vacía el feed mezclado y su cola de palabras pendientes.
@@ -362,9 +264,10 @@ export default function App() {
     const wordEntry = vocabulary.find((item) => item.word.toLowerCase() === word.toLowerCase());
     const status = statusesByLanguageRef.current[language]?.[word.toLocaleLowerCase()];
     // Amarillas: menos clips. Rojas: todos, y colocados antes (interleaveByWord: dos por ronda).
-    const wordClips = limitClipsForStatus(clips
+    // Antes de recortar (amarillas), los no vistos primero: así el recorte se queda con variedad.
+    const wordClips = limitClipsForStatus(moveSeenToEnd(clips
       .filter((clip) => !isVideoBlocked(clip.videoId))
-      .map((clip) => ({ ...clip, keyword: word, feedLang: language, vocabularyWord: wordEntry })), status);
+      .map((clip) => ({ ...clip, keyword: word, feedLang: language, vocabularyWord: wordEntry })), getSeenAt(), getReelClipKey), status);
 
     setMixedClips((current) => {
       const prefixEnd = Math.min(activeFeedIndexRef.current + 1, current.length);
@@ -375,10 +278,12 @@ export default function App() {
       // Solo se reordena lo que está por delante (sin mover lo ya visto), intercalando por
       // palabra: un clip de cada palabra por ronda (dos de las rojas).
       const statuses = statusesByLanguageRef.current[language] || {};
-      return [...visibleClips, ...interleaveByWord([...current.slice(prefixEnd), ...newClips], { statuses })];
+      return [...visibleClips, ...interleaveByWord([...current.slice(prefixEnd), ...newClips], {
+        statuses, seenAt: getSeenAt(), getKey: getReelClipKey
+      })];
     });
     return wordClips.length;
-  }, [activeProfileId, isVideoBlocked, uiLang, vaults]);
+  }, [activeProfileId, getSeenAt, isVideoBlocked, uiLang, vaults]);
 
   // Carga las siguientes `count` palabras de la cola, de una en una (nunca varias en paralelo).
   // `background`: sigue cargando sin bloquear la bóveda ni mostrar «Buscando…».
@@ -560,9 +465,6 @@ export default function App() {
     if (!wordList.length) return;
     setActiveWordIndex((index) => (index + 1) % wordList.length);
     setActiveClipIndex(0);
-    setClozeInput('');
-    setClozeFeedback(null);
-    setAiEvaluation(null);
   }
 
   function goToNextClip() {
@@ -580,10 +482,12 @@ export default function App() {
     setActiveClipIndex(0);
     // Se vuelve a intercalar por palabras (no un barajado libre, que juntaba clips de la misma).
     setMixedClips((current) => (current.length > 1
-      ? interleaveByWord(shuffleClips(current), { statuses: statusesByLanguageRef.current[targetLang] || {} })
+      ? interleaveByWord(shuffleClips(current), {
+        statuses: statusesByLanguageRef.current[targetLang] || {}, seenAt: getSeenAt(), getKey: getReelClipKey
+      })
       : current));
     setWordList((current) => current.map((item) => (
-      item.clips?.length > 1 ? { ...item, clips: shuffleClips(item.clips) } : item
+      item.clips?.length > 1 ? { ...item, clips: moveSeenToEnd(shuffleClips(item.clips), getSeenAt(), getReelClipKey) } : item
     )));
   }
 
@@ -673,7 +577,7 @@ export default function App() {
               hideKeyword={learningSettings.hideKeyword}
               onChallengeAnswered={handleChallengeAnswered}
               onPlayWordAudio={(word, language) => playWordAudio(word, language || targetLang)}
-              onClipWatched={progress.recordClipWatched}
+              onClipWatched={handleClipWatched}
               onGoToVault={() => setActiveTab('vault')}
             />
           )}
@@ -681,37 +585,12 @@ export default function App() {
             <FrictionView
               vaultWords={vaultWords}
               lang={vaultLanguage}
+              uiLang={uiLang}
               statuses={wordStatuses}
               onPlayWordAudio={(word) => playWordAudio(word, vaultLanguage)}
               onPlaySentenceAudio={(sentence) => playClipAudio(sentence, vaultLanguage, 0.9)}
               onGameResult={(key, correct) => progress.recordChallenge(correct)}
               onGoToVault={() => setActiveTab('vault')}
-              word={practiceWord ? { word: practiceWord } : null}
-              wordOptions={practiceWords}
-              exampleSentence={exampleSentence}
-              onWordChange={(nextWord) => {
-                setSelectedPracticeWord(nextWord);
-                setClozeInput('');
-                setClozeFeedback(null);
-                setUserSentence('');
-                setAiEvaluation(null);
-                setFrictionError('');
-                setEvaluationError('');
-              }}
-              onPlaySentence={() => playClipAudio(exampleSentence, targetLang)}
-              onPlayWord={() => playWordAudio(practiceWord, targetLang)}
-              translations={translations}
-              clozeInput={clozeInput}
-              clozeFeedback={clozeFeedback}
-              onVoiceInput={handleVoiceInput}
-              isListeningSpeech={isListeningSpeech}
-              userSentence={userSentence}
-              onUserSentence={setUserSentence}
-              onEvaluate={evaluateSentenceWithAI}
-              isEvaluating={isEvaluatingSentence}
-              evaluation={aiEvaluation}
-              speechError={frictionError}
-              evaluationError={evaluationError}
             />
           )}
           {activeTab === 'srs' && (
@@ -724,6 +603,8 @@ export default function App() {
               hiddenWordKeys={restingWordKeys}
               onRetryCard={(word) => requestCard(word, vaultLanguage, { retry: true })}
               onSaveCard={(wordEntry, card) => updateWordCard(wordEntry.word, vaultLanguage, card)}
+              lang={vaultLanguage}
+              onSetImage={(wordEntry, image) => setWordImage(wordEntry.word, vaultLanguage, image)}
               onSpeak={(word, text) => playWordAudio(word, vaultLanguage, 0.9, text)}
               onGoToVault={() => setActiveTab('vault')}
             />

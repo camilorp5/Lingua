@@ -1,5 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { getClips } from '../services/apiClient.js';
+import { moveSeenToEnd } from '../utils/recentlyWatched.js';
+import { getReelClipKey } from '../utils/reelClipKey.js';
 
 export const SAMPLE_DATABASE = {
   en: [
@@ -415,7 +417,8 @@ export const SAMPLE_DATABASE = {
 export default function useWordClips(
   targetLang,
   uiLang,
-  profileId
+  profileId,
+  getSeenAt
 ) {
   const [wordLists, setWordLists] = useState({});
   const [isLoading, setIsLoading] = useState(false);
@@ -444,12 +447,14 @@ export default function useWordClips(
     try {
       const clips = await getClips({ word, targetLang, uiLang, profileId, signal });
       const playableClips = clips.filter((clip) => /^[\w-]{11}$/.test(clip.videoId || ''));
+      // Los vistos recientemente, al final (sin descartarlos).
+      const orderedClips = getSeenAt ? moveSeenToEnd(playableClips, getSeenAt(), getReelClipKey) : playableClips;
       if (playableClips.length === 0) {
         throw new Error(`No se encontraron videos reproducibles para "${word}".`);
       }
 
       setWordList((current) => current.map((item) => (
-        item.word === word ? { ...item, clips: playableClips } : item
+        item.word === word ? { ...item, clips: orderedClips } : item
       )));
     } catch (requestError) {
       if (requestError.name !== 'AbortError') {
@@ -458,7 +463,7 @@ export default function useWordClips(
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [profileId, setWordList, targetLang, uiLang]);
+  }, [getSeenAt, profileId, setWordList, targetLang, uiLang]);
 
   return { wordList, setWordList, isLoading, error, loadWordClips };
 }
