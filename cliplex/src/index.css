@@ -78,3 +78,128 @@ body {
     gap: 0.375rem;
   }
 }
+
+/* ---------- Animación de entrada (SplashScreen.jsx) ---------- */
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.25rem;
+  background: #020617;
+  overflow: hidden;
+  cursor: pointer;
+  transition: opacity 450ms ease, transform 450ms ease;
+}
+.splash--leaving {
+  opacity: 0;
+  transform: scale(1.06);
+  pointer-events: none;
+}
+.splash__glow {
+  position: absolute;
+  width: 22rem;
+  height: 22rem;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(251, 191, 36, 0.28) 0%, rgba(251, 191, 36, 0) 70%);
+  opacity: 0;
+  animation: splash-glow 1.6s ease-out 0.35s forwards;
+}
+.splash__logo {
+  position: relative;
+  overflow: visible;
+}
+.splash__tile {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0) rotate(-35deg);
+  animation: splash-tile 700ms cubic-bezier(0.34, 1.56, 0.64, 1) 100ms forwards;
+}
+.splash__l-stem {
+  transform-box: fill-box;
+  transform-origin: top;
+  transform: scaleY(0);
+  animation: splash-grow-y 320ms cubic-bezier(0.65, 0, 0.35, 1) 600ms forwards;
+}
+.splash__l-base {
+  transform-box: fill-box;
+  transform-origin: left;
+  transform: scaleX(0);
+  animation: splash-grow-x 300ms cubic-bezier(0.65, 0, 0.35, 1) 880ms forwards;
+}
+.splash__play {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0);
+  animation: splash-play 500ms cubic-bezier(0.34, 1.56, 0.64, 1) 1100ms forwards;
+}
+.splash__word {
+  display: flex;
+  position: relative;
+  font-size: 2.25rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #f8fafc;
+}
+.splash__word span {
+  display: inline-block;
+  opacity: 0;
+  transform: translateY(14px);
+  animation: splash-letter 450ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.splash__tagline {
+  position: relative;
+  margin: 0;
+  font-size: 0.95rem;
+  color: #94a3b8;
+  opacity: 0;
+  animation: splash-fade-up 500ms ease-out 1600ms forwards;
+}
+
+@keyframes splash-tile {
+  to { transform: scale(1) rotate(0deg); }
+}
+@keyframes splash-grow-y {
+  to { transform: scaleY(1); }
+}
+@keyframes splash-grow-x {
+  to { transform: scaleX(1); }
+}
+@keyframes splash-play {
+  0% { transform: scale(0); }
+  60% { transform: scale(1.35); }
+  100% { transform: scale(1); }
+}
+@keyframes splash-letter {
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes splash-fade-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes splash-glow {
+  0% { opacity: 0; transform: scale(0.4); }
+  60% { opacity: 1; transform: scale(1.1); }
+  100% { opacity: 0.7; transform: scale(1); }
+}
+
+/* Movimiento reducido: el logo aparece completo con un fundido corto. */
+@media (prefers-reduced-motion: reduce) {
+  .splash__tile,
+  .splash__l-stem,
+  .splash__l-base,
+  .splash__play,
+  .splash__word span,
+  .splash__tagline,
+  .splash__glow {
+    animation: splash-fade-up 400ms ease-out forwards !important;
+    animation-delay: 0ms !important;
+    transform: none;
+  }
+  .splash--leaving {
+    transform: none;
+  }
+}
