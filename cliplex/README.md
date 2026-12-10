@@ -218,12 +218,15 @@ Afterwards it clears that language's whole search cache, locally and on `CLIPLEX
 
 ## Caches
 
-ClipLex stores data in four places. This is what each one holds and how to clear it.
+A word's clips are looked up in this order: local search cache (instant), then the permanent search results in Qdrant (a few milliseconds, survives deploys), and only then the full search (stored transcripts, then YouTube), which takes 1–9 s. The vault feed asks for all of its words in one request (`POST /api/clips/batch`), which only returns stored results. Then it searches the missing words one by one in the background.
+
+ClipLex stores data in five places. This is what each one holds and how to clear it.
 
 | Where | What | How to clear |
 | --- | --- | --- |
 | **Qdrant** (`QDRANT_COLLECTION`) | Downloaded transcripts, by video ID | Per word: `warm-cache -- --refresh`. Banned videos: `refresh-videos` |
 | **Qdrant** (`…-channels`, `…-banned`) | Preferred-channel videos; global ban list | `cache-channels -- --refresh` / `--prune`. The ban list is never cleared by the scripts |
+| **Qdrant** (`…-search-results`, `…-flashcards`) | Permanent copy of each word's finished clip list, and generated flashcard content. They survive Render deploys, so words that were searched once stay instant | Search results are deleted together with the local searches by `warm-cache -- --refresh`, `refresh-videos`, `cache-channels -- --refresh` and the admin purge endpoint |
 | **Local file** `server/cache/clip-cache.json` | Searches (30 days; "not found" 6 hours), word variants and flashcard content (180 days), per-device blocks, resolved channels | Per word: `warm-cache -- --refresh`. Everything: stop the server and delete the file. `top-up-clips` only adds clips, it never clears |
 | **Browser** `localStorage` | Vault, the device profile (random ID, no login), last-session settings (language to learn, interface language), deleted videos | Developer tools → Application → Local Storage. Deleting it erases your vault |
 
@@ -300,6 +303,7 @@ For a separately hosted frontend, set `VITE_API_BASE_URL` to the API origin at b
 | `npm run refresh-videos -- [--lang <code>] [--import <file.json>] [--ban <id,id…>] [--dry-run] [words...]` | Refresh current words' videos, never bringing back banned ones |
 | `npm run review-subtitles -- [--all] [--regenerate <id,id…\|all>] [--ban <id,id…>] [--dismiss <id,id…>] [--dry-run]` | Review subtitle reports sent from the app ([Subtitle reports](#subtitle-reports)) |
 | `npm run top-up-clips -- (--lang <code> <words...> \| --all [--lang <code>]) [--no-youtube] [--dry-run]` | Fill words up to 15 clips without clearing the search cache: preferred channels first, then Qdrant, then YouTube |
+| `npm run warm-search-results -- [--lang <code>] [--force]` | Save the finished clip list of every word that has stored videos to Qdrant, without YouTube. Run it after changing the search logic or `SEARCH_CACHE_VERSION` |
 | `npm run cache-channels -- [--lang <code>] [--refresh] [--prune] [--dry-run]` | Cache random long videos from the preferred channels |
 
 ## Security limits

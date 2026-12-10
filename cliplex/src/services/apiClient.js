@@ -128,6 +128,36 @@ export function fetchWordClips({ word, targetLang, uiLang, profileId, signal }) 
   return withAbortSignal(request, signal);
 }
 
+const BATCH_SIZE = 300;
+
+/**
+ * Trae de una vez (una petición por cada 300 palabras) los clips YA GUARDADOS en el servidor y
+ * los deja en la caché de sesión: después fetchWordClips los devuelve al instante.
+ * Devuelve { missing }: las palabras que el servidor aún no tiene y hay que buscar.
+ */
+export async function prefetchWordClips({ words, targetLang, profileId }) {
+  const pending = [...new Set(words)].filter((word) => !readCachedClips(getClipCacheKey({ word, targetLang, profileId })));
+  const missing = [];
+  for (let index = 0; index < pending.length; index += BATCH_SIZE) {
+    const chunk = pending.slice(index, index + BATCH_SIZE);
+    const res = await fetch(`${API_BASE_URL}/api/clips/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ words: chunk, targetLang, profileId })
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw Object.assign(new Error(data?.error || `Error HTTP ${res.status}`), { status: res.status });
+    for (const [word, clips] of Object.entries(data?.clips || {})) {
+      if (Array.isArray(clips) && clips.length) {
+        writeCachedClips(getClipCacheKey({ word, targetLang, profileId }), clips.map(normalizeClip));
+      }
+    }
+    missing.push(...(Array.isArray(data?.missing) ? data.missing : []));
+    if (isDev) console.info(`[Lingua:API] Lote de ${chunk.length} palabras: ${Object.keys(data?.clips || {}).length} guardadas, ${data?.missing?.length || 0} por buscar.`);
+  }
+  return { missing };
+}
+
 async function requestWordClips({
   word,
   targetLang,

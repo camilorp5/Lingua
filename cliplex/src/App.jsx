@@ -23,7 +23,7 @@ import useWeeklyEvaluation from './hooks/useWeeklyEvaluation.js';
 import { limitClipsForStatus, sortByFeedPriority } from './utils/weeklyEvaluation.js';
 import { bringWordCloser, interleaveByWord } from './utils/feedMix.js';
 import useDailyProgress from './hooks/useDailyProgress.js';
-import { blockClip, evaluateSentence, fetchWordClips, importVideo, reportClipSubtitles } from './services/apiClient.js';
+import { blockClip, evaluateSentence, fetchWordClips, importVideo, prefetchWordClips, reportClipSubtitles } from './services/apiClient.js';
 import { playLocalPronunciation, preloadPronunciations, stopPronunciation } from './services/pronunciationAudio.js';
 
 const EMPTY_VAULT = [];
@@ -435,11 +435,27 @@ export default function App() {
     loadMoreFeedWordsRef.current = loadMoreFeedWords;
   }, [loadMoreFeedWords]);
 
-  // Primero unas pocas palabras (para empezar a ver videos ya) y luego todas las demás.
+  // Primero se traen de golpe (una petición) todas las palabras que el servidor ya tiene
+  // guardadas, y se ponen delante en la cola; las que hay que buscar de cero van al final.
+  // Luego unas pocas palabras para empezar a ver videos ya, y en segundo plano el resto.
   const loadFeedWords = useCallback(async () => {
+    const queue = feedQueueRef.current;
+    if (queue.words.length) {
+      try {
+        const { missing } = await prefetchWordClips({ words: queue.words, targetLang: queue.language, profileId: activeProfileId });
+        if (feedQueueRef.current === queue && missing.length) {
+          const slow = new Set(missing.map((word) => word.toLocaleLowerCase()));
+          const isSlow = (word) => slow.has(word.toLocaleLowerCase());
+          queue.words = [...queue.words.filter((word) => !isSlow(word)), ...queue.words.filter(isSlow)];
+        }
+      } catch (error) {
+        // Sin el lote se cargan de una en una, como antes.
+        console.warn('[Lingua] No se pudo traer el lote de palabras guardadas:', error.message);
+      }
+    }
     await loadMoreFeedWords(FEED_INITIAL_WORDS);
     await loadMoreFeedWords(Infinity, { background: true });
-  }, [loadMoreFeedWords]);
+  }, [activeProfileId, loadMoreFeedWords]);
 
   // Añade palabras al feed: las elegidas en la bóveda van primero; las demás quedan en cola
   // y se cargan conforme el usuario hace scroll.

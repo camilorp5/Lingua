@@ -20,10 +20,11 @@ import {
 } from './services/pronunciationAudio.js';
 import {
   NOT_FOUND_CACHE_TTL_MS,
-  SEARCH_CACHE_MAX_ENTRIES,
-  SEARCH_CACHE_TTL_MS,
   getCachedSearchClips,
   getSearchCacheKey,
+  getSearchEntries,
+  getSearchEntry,
+  saveSearchEntry,
   listSearchCacheWordsWithClips,
   normalizeSearchWord,
   purgeSearchCacheForLanguage,
@@ -151,7 +152,7 @@ app.get('/api/clips', async (req, res) => {
       getExcludedVideoIds(profileId, targetLang, normalizedWord),
       getBlockedChannels()
     ]);
-    const cachedResponse = await getCachedValue('searches', cacheKey);
+    const cachedResponse = await getSearchEntry(cacheKey);
     // Una entrada vaciada al eliminar videos se trata como ausente para volver a buscar.
     const isEmptyCachedList = cachedResponse?.status === 200
       && Array.isArray(cachedResponse.body)
@@ -177,12 +178,8 @@ app.get('/api/clips', async (req, res) => {
     }
     console.log(`[Server] Clips encontrados para "${word}": ${clips.length}`);
     const response = { status: 200, body: clips };
-    await setCachedValue(
-      'searches',
-      cacheKey,
-      response,
-      { ttlMs: SEARCH_CACHE_TTL_MS, maxEntries: SEARCH_CACHE_MAX_ENTRIES }
-    );
+    // Disco + Qdrant: la próxima vez (aunque haya un deploy por medio) sale al instante.
+    await saveSearchEntry(cacheKey, response);
     const filtered = filterBlockedResponse(response, blockedIds, word.trim(), blockedChannels);
     return res.status(filtered.status).json(filtered.body);
   } catch (err) {
@@ -192,15 +189,55 @@ app.get('/api/clips', async (req, res) => {
     console.error('[Server] Error en /api/clips:', err);
 
     if (status === 404) {
-      await setCachedValue(
-        'searches',
-        cacheKey,
-        { status, body },
-        { ttlMs: NOT_FOUND_CACHE_TTL_MS, maxEntries: SEARCH_CACHE_MAX_ENTRIES }
-      );
+      await saveSearchEntry(cacheKey, { status, body }, { ttlMs: NOT_FOUND_CACHE_TTL_MS });
     }
 
     return res.status(status).json(body);
+  }
+});
+
+// Varias palabras de una vez, SOLO desde lo ya guardado (disco + Qdrant, una petición): el feed
+// de la bóveda carga así todas las palabras buscadas antes en un instante. Las que no están
+// guardadas se devuelven en `missing` y el cliente las pide después con /api/clips.
+const MAX_BATCH_WORDS = 300;
+app.post('/api/clips/batch', async (req, res) => {
+  const { words, profileId } = req.body || {};
+  const targetLang = resolveAppLanguage(req.body?.targetLang ?? '');
+  if (!targetLang) return res.status(400).json({ error: 'Idioma no soportado' });
+  if (!Array.isArray(words) || words.length > MAX_BATCH_WORDS) {
+    return res.status(400).json({ error: `Envía una lista de hasta ${MAX_BATCH_WORDS} palabras.` });
+  }
+  if (profileId !== undefined && (typeof profileId !== 'string' || !PROFILE_ID_PATTERN.test(profileId))) {
+    return res.status(400).json({ error: 'Perfil inválido' });
+  }
+  const valid = [...new Map(words
+    .filter(isAcceptableWord)
+    .map((word) => [normalizeSearchWord(word), word.trim()])).entries()];
+
+  try {
+    const [entries, banned, blockedChannels] = await Promise.all([
+      getSearchEntries(valid.map(([normalized]) => getSearchCacheKey(targetLang, normalized))),
+      getBannedVideoIds(),
+      getBlockedChannels()
+    ]);
+    const clips = {};
+    const missing = [];
+    for (const [normalized, original] of valid) {
+      const entry = entries.get(getSearchCacheKey(targetLang, normalized));
+      // Los 404 guardados también se resuelven aquí (no hace falta volver a pedirlos).
+      if (!entry) {
+        missing.push(original);
+        continue;
+      }
+      const excluded = new Set(banned);
+      (await getBlockedVideoIds(profileId, targetLang, normalized)).forEach((videoId) => excluded.add(videoId));
+      const filtered = filterBlockedResponse(entry, excluded, original, blockedChannels);
+      clips[original] = filtered.status === 200 ? filtered.body : [];
+    }
+    return res.json({ lang: targetLang, clips, missing });
+  } catch (err) {
+    console.error('[Server] Error en /api/clips/batch:', err);
+    return res.status(503).json({ error: 'No se pudieron leer las búsquedas guardadas' });
   }
 });
 
