@@ -17,6 +17,8 @@
     <link rel="preconnect" href="https://www.youtube.com" />
     <link rel="preconnect" href="https://i.ytimg.com" />
     <link rel="preconnect" href="https://s.ytimg.com" />
+    <!-- La API del reproductor se descarga ya, en paralelo con la app, y no al montar el primer video. -->
+    <link rel="preload" href="https://www.youtube.com/iframe_api" as="script" />
     <title>Lingua</title>
   </head>
   <body>

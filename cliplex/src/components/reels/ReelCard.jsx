@@ -4,6 +4,8 @@ import ReelActionsMenu from './ReelActionsMenu.jsx';
 import TranscriptLyrics from './TranscriptLyrics.jsx';
 import useFitMode from '../../hooks/useFitMode.js';
 import { useLineTranslations, useSubtitleTranslationToggle } from '../../hooks/useSubtitleTranslation.js';
+import { shouldSaveData } from '../../utils/dataSaver.js';
+import { getReelClipKey } from '../../utils/reelClipKey.js';
 
 // Margen para resaltar la línea un poco antes de que se escuche (el reloj del iframe llega con retraso).
 const LINE_LEAD_SEC = 0.2;
@@ -26,14 +28,21 @@ function getWidthFitSize(width, height) {
   return { width: Math.round(fittedWidth), height: Math.round((fittedWidth * 9) / 16) };
 }
 
-// Calidad: YouTube elige la resolución según el tamaño del iframe (en píxeles reales de la
-// pantalla) y el ancho de banda; setPlaybackQuality/vq ya no hacen nada. En un reel el video
-// mide pocos píxeles, así que YouTube se queda en 240p–360p. Para evitarlo, el iframe se
-// renderiza más grande (con al menos TARGET_VIDEO_DEVICE_PX de alto) y se reduce visualmente
-// con transform: scale. Dentro del iframe solo cuenta su tamaño sin transformar.
-// 720 equilibra nitidez y arranque rápido; YouTube igualmente baja si la conexión no da.
-const TARGET_VIDEO_DEVICE_PX = 720;
-const MAX_RENDER_SCALE = 3;
+// Calidad: YouTube elige la resolución según el tamaño del iframe en píxeles CSS (medido: la
+// densidad de pantalla NO cuenta) y el ancho de banda; setPlaybackQuality/vq ya no hacen nada.
+// Medido con un video HD en un móvil emulado (densidad 3):
+//   iframe de 220–360 px de alto → 480p · 480–900 px → 720p · 1080 px → 1080p.
+// En un reel el video mide ~220–400 px CSS, así que YouTube se quedaba en 480p y se veía
+// borroso en pantallas de alta densidad. Por eso el iframe se renderiza con tantos píxeles CSS
+// como píxeles físicos ocupa el video (entre 480 y 1080) y se reduce con transform: scale;
+// dentro del iframe solo cuenta su tamaño sin transformar.
+// No retrasa el arranque: YouTube siempre empieza en ~480p y sube a HD a los 2–3 s, y baja
+// solo si la red no da (medido sin cortes incluso a 2 Mbps).
+const MIN_IFRAME_HEIGHT = 480; // → 720p
+const MAX_IFRAME_HEIGHT = 1080; // → 1080p
+const DATA_SAVER_MAX_IFRAME_HEIGHT = 720; // → 720p con ahorro de datos
+// La precarga del siguiente video empieza cuando el activo lleva este tiempo reproduciéndose.
+const PRELOAD_AFTER_PLAYING_MS = 1500;
 
 // Rectángulo 16:9 que ocupa el video en el reel (centrado; lo que sobra se recorta).
 function getVideoRect(fitMode, cardWidth, cardHeight) {
@@ -47,11 +56,14 @@ function getVideoRect(fitMode, cardWidth, cardHeight) {
   return { width: Math.round(width), height: Math.round((width * 9) / 16) };
 }
 
-// Cuánto más grande se renderiza el iframe respecto a lo que se ve.
+// Cuánto más grande se renderiza el iframe respecto a lo que se ve: su alto en px CSS pasa a
+// ser el alto del video en píxeles físicos, acotado a [480, 1080].
 function getRenderScale(videoHeight) {
+  if (!videoHeight) return 1;
   const pixelRatio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-  const scale = TARGET_VIDEO_DEVICE_PX / (videoHeight * pixelRatio);
-  return Math.min(MAX_RENDER_SCALE, Math.max(1, Math.round(scale * 100) / 100));
+  const maxHeight = shouldSaveData() ? DATA_SAVER_MAX_IFRAME_HEIGHT : MAX_IFRAME_HEIGHT;
+  const targetHeight = Math.min(maxHeight, Math.max(MIN_IFRAME_HEIGHT, videoHeight * pixelRatio));
+  return Math.max(1, Math.round((targetHeight / videoHeight) * 100) / 100);
 }
 
 function findActiveLineIndex(lines, currentTime) {
@@ -88,6 +100,8 @@ export default function ReelCard({
   clip,
   keyword,
   isActive,
+  // Con reproductor pero sin estar activa = precarga (la tarjeta siguiente): el video se carga
+  // en silencio y queda pausado en el inicio del clip, para arrancar al instante al llegar.
   shouldMountPlayer = true,
   hideTranslation = false,
   // Idioma del clip y de la interfaz: la traducción de subtítulos va del primero al segundo.
@@ -96,10 +110,18 @@ export default function ReelCard({
   onWordTap,
   onRemove,
   onReportSubtitles,
+  // Aviso al feed cuando el video activo ya se ve (con la clave del clip).
+  onPlaybackStarted,
 }) {
   const playerRef = useRef(null);
   const cardRef = useRef(null);
   const isPlayerReadyRef = useRef(false);
+  const isActiveRef = useRef(isActive);
+  // Precarga: 'idle' → 'priming' (reproduciendo en silencio para llenar el búfer) → 'primed'.
+  const primeStateRef = useRef('idle');
+  useEffect(() => {
+    isActiveRef.current = isActive;
+  }, [isActive]);
 
   const [isPlayerReady, setIsPlayerReady] = useState(false);
   // El iframe se muestra solo cuando ya reproduce: hasta entonces se ve la miniatura.
@@ -201,8 +223,21 @@ export default function ReelCard({
       try {
         player.setPlaybackRate(playbackRate);
         // El inicio ya va en playerVars.start: un seekTo extra obligaría a volver a cargar.
-        if (isActive) player.playVideo();
-        else player.pauseVideo();
+        if (isActive) {
+          // Si venía precargado, estaba en silencio.
+          primeStateRef.current = 'primed';
+          player.unMute();
+          player.playVideo();
+        } else if (primeStateRef.current === 'idle') {
+          // Precarga: reproducir en silencio hasta que arranque (ver onStateChange), así el
+          // búfer y el decodificador quedan listos. Arrancar después tarda ~0,1–0,3 s en vez
+          // de 1,5–3 s (medido en móvil emulado, 4G y 2 Mbps).
+          primeStateRef.current = 'priming';
+          player.mute();
+          player.playVideo();
+        } else if (primeStateRef.current === 'primed') {
+          player.pauseVideo();
+        }
       } catch {
         // El iframe puede desmontarse entre la comprobación y el comando.
       }
@@ -211,6 +246,16 @@ export default function ReelCard({
     frameId = requestAnimationFrame(syncPlayer);
     return () => cancelAnimationFrame(frameId);
   }, [clip?.videoId, isActive, isPlayerReady, playerReadyVersion, playbackRate, shouldMountPlayer]);
+
+  // Se avisa unos segundos después de arrancar: para entonces YouTube ya midió la red y subió
+  // a HD, y la precarga del siguiente se hace en esa calidad (si se precarga antes, se queda
+  // con ~20 s de búfer en 480p y al deslizar se ve en baja calidad hasta agotarlo).
+  const clipKey = getReelClipKey(clip);
+  useEffect(() => {
+    if (!isActive || !hasStartedPlaying) return undefined;
+    const timer = setTimeout(() => onPlaybackStarted?.(clipKey), PRELOAD_AFTER_PLAYING_MS);
+    return () => clearTimeout(timer);
+  }, [clipKey, hasStartedPlaying, isActive, onPlaybackStarted]);
 
   // Al desmontar el reproductor (la tarjeta deja de estar activa) se reinicia su estado,
   // para que al volver se vea la miniatura hasta que el nuevo iframe reproduzca.
@@ -226,6 +271,7 @@ export default function ReelCard({
     if (shouldMountPlayer) return;
     playerRef.current = null;
     isPlayerReadyRef.current = false;
+    primeStateRef.current = 'idle';
   }, [shouldMountPlayer]);
 
   useEffect(() => {
@@ -330,7 +376,9 @@ export default function ReelCard({
     width: '100%',
     height: '100%',
     playerVars: {
-      autoplay: 1,
+      // Sin autoplay: lo arranca syncPlayer (con sonido si es la tarjeta activa, en silencio si
+      // es una precarga). Cambiar playerVars recrearía el iframe al pasar de precarga a activa.
+      autoplay: 0,
       start: Math.floor(clipStartSec),
       ...(clipEndSec ? { end: Math.ceil(clipEndSec) } : {}),
       controls: 0,
@@ -425,7 +473,14 @@ export default function ReelCard({
                 if (!getMountedPlayer(e.target, isPlayerReadyRef.current)) return;
                 if (e.data === 1 || e.data === 3) hideYouTubeCaptions(e.target);
                 if (e.data === 1) setHasStartedPlaying(true);
-                if (e.data === 0 && isActive) {
+                // Precarga lista: se deja pausado en el inicio del clip (con el primer fotograma).
+                if (e.data === 1 && !isActiveRef.current && primeStateRef.current === 'priming') {
+                  primeStateRef.current = 'primed';
+                  e.target.pauseVideo();
+                  e.target.seekTo(clip.startSec || 0, true);
+                  return;
+                }
+                if (e.data === 0 && isActiveRef.current) {
                   e.target.seekTo(clip.startSec || 0, true);
                   e.target.playVideo();
                 }

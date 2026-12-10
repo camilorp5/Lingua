@@ -1,8 +1,11 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import ReelCard from './ReelCard';
+import { shouldSaveData } from '../../utils/dataSaver.js';
+import { getReelClipKey } from '../../utils/reelClipKey.js';
 
-// Solo hay un reproductor de YouTube a la vez: el de la tarjeta activa, y únicamente cuando
-// el scroll se detiene en ella (al pasar rápido por varias no se crea ningún iframe).
+// Reproductores de YouTube: el de la tarjeta activa y, precargado, el de la siguiente (así al
+// deslizar el video arranca al instante). Se crean cuando el scroll se detiene en una tarjeta:
+// al pasar rápido por varias no se crea ningún iframe. Con ahorro de datos no se precarga.
 const PLAYER_MOUNT_DELAY_MS = 200;
 // Tarjetas completas (miniatura, letra) alrededor de la activa; el resto son huecos vacíos.
 const RENDER_WINDOW = 2;
@@ -51,7 +54,12 @@ export default function ReelsFeed({
     if (containerRef.current) containerRef.current.scrollTop = 0;
   }, [word?.word, activeProfileId]);
 
-  // Carga diferida estricta: el reproductor se monta cuando la tarjeta lleva un momento activa.
+  const [preloadNext] = useState(() => !shouldSaveData());
+  // Clip activo que ya se está viendo: la precarga del siguiente espera a que arranque, para no
+  // competir con él por la red justo cuando más la necesita.
+  const [startedClipKey, setStartedClipKey] = useState(null);
+
+  // Carga diferida: el reproductor se monta cuando la tarjeta lleva un momento activa.
   useEffect(() => {
     const timer = setTimeout(() => setPlayerIndex(activeIndex), PLAYER_MOUNT_DELAY_MS);
     return () => clearTimeout(timer);
@@ -118,7 +126,15 @@ export default function ReelsFeed({
             clip={item}
             keyword={item.keyword || keyword}
             isActive={index === activeIndex}
-            shouldMountPlayer={index === activeIndex && index === playerIndex}
+            // Activa: cuando el scroll se detiene en ella (o si es la siguiente, que ya estaba
+            // precargada: sigue montada y arranca sin recrearse). Siguiente: precargada cuando la
+            // activa ya se ve.
+            shouldMountPlayer={
+              (index === activeIndex && (index === playerIndex || index === playerIndex + 1))
+              || (preloadNext && index === playerIndex + 1
+                && startedClipKey === getReelClipKey(clips[playerIndex]))
+            }
+            onPlaybackStarted={setStartedClipKey}
             uiLang={uiLang}
             sourceLang={item.feedLang || targetLang}
             hideTranslation={hideTranslation}
