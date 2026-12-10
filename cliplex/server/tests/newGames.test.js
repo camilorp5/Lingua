@@ -4,7 +4,7 @@ import { buildClueLadder, getClueLevel, getGuessPoints } from '../../src/utils/g
 import { buildLetterTiles, getTilePositions, gradeBuiltWord, isBuilderWord, toBuilderLetters } from '../../src/utils/games/wordBuilder.js';
 import { createRandom } from '../../src/utils/games/gameWords.js';
 import { sanitizeClues } from '../services/wordClues.js';
-import { findWordImages } from '../services/wordImages.js';
+import { toImageFileName } from '../../src/utils/wordImageName.js';
 
 test('clue ladder goes from hard to easy and never shows the word', () => {
   const ladder = buildClueLadder(
@@ -53,16 +53,14 @@ test('letter tiles contain the word letters plus distractors and grade the path'
   assert.equal(Math.round(positions[0].y), 12);
 });
 
-test('findWordImages puts Wikipedia lead images first, then Commons, without duplicates', async () => {
-  const fetchImpl = async (url) => ({
-    ok: true,
-    json: async () => (url.includes('wikipedia.org')
-      ? { query: { redirects: [{ from: 'Hats', to: 'Hat' }], pages: { 1: { title: 'Hat', pageimage: 'Fedora.jpg', thumbnail: { source: 'https://x/fedora.jpg' } } } } }
-      : { query: { pages: {
-        5: { index: 2, title: 'File:Bowler.jpg', imageinfo: [{ thumburl: 'https://x/bowler.jpg', descriptionurl: 'https://c/bowler' }] },
-        6: { index: 1, title: 'File:Fedora.jpg', imageinfo: [{ thumburl: 'https://x/fedora2.jpg' }] }
-      } } })
-  });
-  const result = await findWordImages({ word: 'chapéu', lang: 'pt' }, { queries: async () => ({ articles: ['Hats'], search: 'hat' }), fetchImpl });
-  assert.deepEqual(result.images.map((image) => image.thumb), ['https://x/fedora.jpg', 'https://x/bowler.jpg']);
+test('toImageFileName gives the image file name of a word', () => {
+  assert.equal(toImageFileName('Chapéu'), 'chapeu');
+  assert.equal(toImageFileName('guarda-roupa'), 'guarda-roupa');
+  assert.equal(toImageFileName('de nada'), 'de-nada');
+  assert.equal(toImageFileName('Straße'), 'strasse');
+  assert.equal(toImageFileName('école'), 'ecole');
+  assert.equal(toImageFileName('Ñandú'), 'nandu');
+  assert.equal(toImageFileName("l'ami"), 'lami');
+  assert.equal(toImageFileName('사랑'), '사랑');
+  assert.equal(toImageFileName('죄송합니다'), '죄송합니다');
 });

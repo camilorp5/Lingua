@@ -449,25 +449,6 @@ Write every clue entirely in ${languageName}. NEVER write the secret word, any f
   );
 }
 
-/** Artículos de la Wikipedia en inglés cuya imagen principal ilustra mejor la palabra. */
-export function generateImageQueries({ word, lang }) {
-  const languageName = LANGUAGE_NAMES[lang] || lang;
-  return generateJson(
-    `A language learning app shows a small reference picture on the flashcard of the ${languageName} word "${word}".
-- "articles": up to 3 exact titles of English Wikipedia articles whose main photo best shows what the word means, best first. Prefer concrete, visual subjects: for an object, the object; for an action, the action (e.g. "Nap", "Takeoff"); for a feeling or abstract idea, the article about it or a scene that evokes it.
-- "search": 2 to 4 English words to search for a photo of it on Wikimedia Commons.`,
-    {
-      type: 'object',
-      properties: {
-        articles: { type: 'array', items: { type: 'string' } },
-        search: { type: 'string' }
-      },
-      required: ['articles', 'search']
-    },
-    { temperature: 0.2, schemaName: 'image_queries' }
-  );
-}
-
 /**
  * Revisa una frase del alumno con la palabra objetivo: si es correcta, si suena natural y
  * cómo lo diría un nativo. Las explicaciones van en el idioma de la interfaz.

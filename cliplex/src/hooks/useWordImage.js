@@ -1,32 +1,19 @@
-import { useEffect, useState } from 'react';
-import { fetchWordImages } from '../services/apiClient.js';
+import wordImages from 'virtual:word-images';
+import { toImageFileName } from '../utils/wordImageName.js';
+
+/** Ruta de la imagen de la palabra en public/word-images/<idioma>/, o null si no hay. */
+export function getWordImageUrl(word, lang) {
+  const file = wordImages[lang]?.[toImageFileName(word)];
+  return file ? `/word-images/${lang}/${encodeURIComponent(file)}` : null;
+}
 
 /**
- * Imagen de referencia de una palabra. Si el usuario eligió o subió una, se usa esa; si no, la
- * primera que propone el servidor (Wikimedia, buscada una sola vez por palabra para todos).
- * `enabled: false` no pide nada al servidor (p. ej. en listas largas).
+ * Imagen de referencia de una palabra: la que subió el usuario en este dispositivo o, si no, la
+ * de la app (public/word-images/<idioma>/<palabra>.<ext>). `{ hidden: true }` la oculta.
  */
-export default function useWordImage(word, lang, chosen, { enabled = true } = {}) {
-  const [result, setResult] = useState({ key: '', images: [], failed: false });
-  const key = `${lang}:${word}`;
-  const needsServer = enabled && Boolean(word) && !chosen?.dataUrl && !chosen?.hidden;
-
-  useEffect(() => {
-    if (!needsServer) return undefined;
-    let cancelled = false;
-    fetchWordImages({ word, lang })
-      .then((data) => !cancelled && setResult({ key, images: Array.isArray(data?.images) ? data.images : [], failed: false }))
-      .catch(() => !cancelled && setResult({ key, images: [], failed: true }));
-    return () => {
-      cancelled = true;
-    };
-  }, [key, lang, needsServer, word]);
-
-  const candidates = result.key === key ? result.images : [];
-  const loading = needsServer && result.key !== key;
-  let image = null;
-  if (chosen?.dataUrl) image = { src: chosen.dataUrl, uploaded: true };
-  else if (chosen?.thumb) image = { src: chosen.thumb, title: chosen.title, page: chosen.page };
-  else if (!chosen?.hidden && candidates[0]) image = { src: candidates[0].thumb, title: candidates[0].title, page: candidates[0].page };
-  return { image, candidates, loading };
+export default function useWordImage(word, lang, chosen) {
+  if (chosen?.hidden) return { image: null, hasDefault: Boolean(getWordImageUrl(word, lang)) };
+  if (chosen?.dataUrl) return { image: { src: chosen.dataUrl, uploaded: true }, hasDefault: Boolean(getWordImageUrl(word, lang)) };
+  const src = word ? getWordImageUrl(word, lang) : null;
+  return { image: src ? { src } : null, hasDefault: Boolean(src) };
 }

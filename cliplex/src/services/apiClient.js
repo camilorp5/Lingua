@@ -417,11 +417,6 @@ export function fetchWordClues({ word, lang }) {
   return getGenerated('/api/word-clues', word, lang);
 }
 
-/** Imágenes de referencia de una palabra: { images: [{ thumb, title, page }] } (Wikimedia). */
-export function fetchWordImages({ word, lang }) {
-  return getGenerated('/api/word-images', word, lang);
-}
-
 /**
  * Revisión con IA de una frase del alumno: { usesWord, correct, verdict, score, feedback,
  * corrected, alternatives }.

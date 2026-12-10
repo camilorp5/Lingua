@@ -36,7 +36,6 @@ function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry, image }
               src={image.src}
               alt=""
               loading="lazy"
-              referrerPolicy="no-referrer"
               onError={(event) => { event.currentTarget.style.display = 'none'; }}
               className="aspect-square h-[clamp(2.5rem,10cqh,4.5rem)] shrink-0 rounded-xl border border-indigo-500/30 object-cover"
             />
@@ -93,8 +92,8 @@ export default function SrsView({ words, lang, languageName, translations, getCa
   // Si la palabra en práctica ya no está en la bóveda, se usa la primera disponible.
   const practiceWord = practiceWords.find((word) => getWordKey(word) === practiceKey) || practiceWords[0];
   const practiceContent = practiceWord ? getCardContent(practiceWord) : null;
-  // Imagen de referencia (automática de Wikimedia, o la que eligió/subió el usuario).
-  const { image: practiceImage } = useWordImage(practiceWord?.word, lang, practiceWord?.image, { enabled: mode === 'practice' });
+  // Imagen de referencia (la de la app o la que subió el usuario).
+  const { image: practiceImage } = useWordImage(practiceWord?.word, lang, practiceWord?.image);
   const incompleteCount = words.filter((word) => {
     const content = getCardContent(word);
     return !content.meaning || !content.example;

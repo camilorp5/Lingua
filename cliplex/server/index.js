@@ -13,7 +13,6 @@ import { FLASHCARD_LANGUAGES, getFlashcardContent, isValidFlashcardWord } from '
 import { STORY_LANGUAGES, getStoriesForVault } from './services/stories.js';
 import { isGroqConfigured, reviewLearnerSentence } from './services/groqService.js';
 import { getWordClues } from './services/wordClues.js';
-import { getWordImages } from './services/wordImages.js';
 import { TRANSLATION_LANGUAGES, getLineTranslations, normalizeTranslationLines } from './services/subtitleTranslation.js';
 import {
   AUDIO_CONTENT_TYPES,
@@ -548,7 +547,7 @@ app.get('/api/flashcard-content', async (req, res) => {
   }
 });
 
-// Contenido generado una vez por palabra (pistas, imágenes): lo guardado se sirve siempre; solo
+// Contenido generado una vez por palabra (pistas): lo guardado se sirve siempre; solo
 // lo nuevo cuenta para el límite de Groq.
 function readWordQuery(req, res) {
   const word = typeof req.query.word === 'string' ? req.query.word.trim() : '';
@@ -587,7 +586,6 @@ async function serveGenerated(req, res, getContent, label) {
 }
 
 app.get('/api/word-clues', (req, res) => serveGenerated(req, res, getWordClues, '/api/word-clues'));
-app.get('/api/word-images', (req, res) => serveGenerated(req, res, getWordImages, '/api/word-images'));
 
 // Revisión de una frase del alumno con una palabra (juego "Tu frase").
 const MAX_REVIEW_SENTENCE_LENGTH = 300;
