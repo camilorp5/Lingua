@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LANGUAGES } from '../config/languages.js';
 
+// Un único perfil por dispositivo, sin pantalla de inicio de sesión: el dispositivo ES el perfil.
+// Sus datos (bóveda, repasos, evaluaciones…) viven en el localStorage de este navegador o de la
+// app instalada, bajo el ID del perfil. Se guarda con el mismo formato que cuando había varios
+// perfiles ({ profiles, activeProfileId }), así que los datos y las copias de seguridad
+// anteriores siguen sirviendo: se usa el último perfil que se abrió en el dispositivo.
 const STORAGE_KEY = 'clipLex_profiles';
 const LEGACY_STORAGE_KEY = 'clipLex_profile_settings';
 const LANGUAGE_CODES = LANGUAGES.map(({ code }) => code);
@@ -23,124 +28,78 @@ function normalizeSettings(settings) {
   };
 }
 
-function createDefaultProfile(settings = DEFAULT_SETTINGS) {
-  return {
-    id: 'default',
-    name: 'Perfil 1',
-    settings: normalizeSettings(settings)
-  };
+// ID aleatorio del dispositivo: identifica sus datos aquí y en el servidor (videos bloqueados).
+function createDeviceId() {
+  return globalThis.crypto?.randomUUID?.()
+    || `device-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function readProfileState() {
+function readDeviceProfile() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-    if (Array.isArray(saved?.profiles) && saved.profiles.length) {
-      const profiles = saved.profiles
-        .filter((profile) => typeof profile?.id === 'string' && typeof profile.name === 'string')
-        .map((profile) => ({
-          id: profile.id,
-          name: profile.name,
-          settings: normalizeSettings(profile.settings)
-        }));
-      if (profiles.length) {
-        return {
-          profiles,
-          activeProfileId: profiles.some((profile) => profile.id === saved.activeProfileId)
-            ? saved.activeProfileId
-            : profiles[0].id,
-          storageError: ''
-        };
-      }
+    const profiles = Array.isArray(saved?.profiles)
+      ? saved.profiles.filter((profile) => typeof profile?.id === 'string')
+      : [];
+    // Dispositivos que tenían varios perfiles: se queda el último que se usó. Los demás no se
+    // borran (siguen en localStorage y en las copias de seguridad).
+    const lastUsed = profiles.find((profile) => profile.id === saved.activeProfileId) || profiles[0];
+    if (lastUsed) {
+      return {
+        profile: { ...lastUsed, settings: normalizeSettings(lastUsed.settings) },
+        otherProfiles: profiles.filter((profile) => profile !== lastUsed),
+        storageError: ''
+      };
     }
 
     const legacySettings = JSON.parse(localStorage.getItem(LEGACY_STORAGE_KEY) || 'null');
     return {
-      profiles: [createDefaultProfile(legacySettings)],
-      activeProfileId: 'default',
+      profile: { id: createDeviceId(), name: 'Este dispositivo', settings: normalizeSettings(legacySettings) },
+      otherProfiles: [],
       storageError: ''
     };
   } catch (error) {
     console.error('Could not read profile data:', error);
     return {
-      profiles: [createDefaultProfile()],
-      activeProfileId: 'default',
-      storageError: 'Could not load profiles from this browser.'
+      profile: { id: createDeviceId(), name: 'Este dispositivo', settings: DEFAULT_SETTINGS },
+      otherProfiles: [],
+      storageError: 'Could not load your data from this browser.'
     };
   }
 }
 
-function createProfileId() {
-  return globalThis.crypto?.randomUUID?.()
-    || `profile-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
 export default function useProfileSettings() {
-  const [profileState, setProfileState] = useState(readProfileState);
-  const [storageError, setStorageError] = useState(profileState.storageError);
-  const activeProfile = profileState.profiles.find(
-    (profile) => profile.id === profileState.activeProfileId
-  ) || profileState.profiles[0];
+  const [state, setState] = useState(readDeviceProfile);
+  const [storageError, setStorageError] = useState(state.storageError);
+  const { profile, otherProfiles } = state;
 
   useEffect(() => {
     let active = true;
-    const persistProfile = async () => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({
-          profiles: profileState.profiles,
-          activeProfileId: profileState.activeProfileId
-        }));
-        if (active) setStorageError('');
-      } catch (error) {
-        console.error('Could not save profile data:', error);
-        if (active) setStorageError('Could not save profile changes in this browser.');
-      }
-    };
-    persistProfile();
+    Promise.resolve().then(() => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        profiles: [profile, ...otherProfiles],
+        activeProfileId: profile.id
+      }));
+      if (active) setStorageError('');
+    }).catch((error) => {
+      console.error('Could not save profile data:', error);
+      if (active) setStorageError('Could not save your settings in this browser.');
+    });
     return () => {
       active = false;
     };
-  }, [profileState.profiles, profileState.activeProfileId]);
+  }, [profile, otherProfiles]);
 
   const updateSettings = useCallback((patch) => {
-    setProfileState((current) => ({
+    setState((current) => ({
       ...current,
-      profiles: current.profiles.map((profile) => (
-        profile.id === current.activeProfileId
-          ? { ...profile, settings: { ...profile.settings, ...patch } }
-          : profile
-      ))
+      profile: { ...current.profile, settings: { ...current.profile.settings, ...patch } }
     }));
-  }, []);
-
-  const createProfile = useCallback((name) => {
-    const profile = {
-      id: createProfileId(),
-      name: name.trim(),
-      settings: normalizeSettings()
-    };
-    setProfileState((current) => ({
-      ...current,
-      profiles: [...current.profiles, profile],
-      activeProfileId: profile.id
-    }));
-    return profile.id;
-  }, []);
-
-  const selectProfile = useCallback((profileId) => {
-    setProfileState((current) => (
-      current.profiles.some((profile) => profile.id === profileId)
-        ? { ...current, activeProfileId: profileId }
-        : current
-    ));
   }, []);
 
   return {
-    profiles: profileState.profiles,
-    activeProfileId: activeProfile?.id,
-    settings: activeProfile?.settings || DEFAULT_SETTINGS,
+    profileId: profile.id,
+    settings: profile.settings,
     storageError,
-    updateSettings,
-    createProfile,
-    selectProfile
+    updateSettings
   };
 }

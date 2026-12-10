@@ -1,9 +1,8 @@
 import { useRef, useState } from 'react';
 import { downloadBackup, parseBackup, restoreBackup } from '../../utils/backup.js';
 
-// Exportar / importar todos los datos locales (todos los perfiles) en un archivo JSON.
-// `compact`: versión reducida para la pantalla de elegir perfil (solo importar).
-export default function BackupCard({ compact = false, hasExistingData = true }) {
+// Exportar / importar todos los datos locales del dispositivo en un archivo JSON.
+export default function BackupCard() {
   const fileInputRef = useRef(null);
   const [message, setMessage] = useState(null);
 
@@ -23,8 +22,8 @@ export default function BackupCard({ compact = false, hasExistingData = true }) 
     try {
       const backup = parseBackup(await file.text());
       const date = backup.exportedAt ? new Date(backup.exportedAt).toLocaleString() : 'fecha desconocida';
-      if (hasExistingData && !window.confirm(
-        `Se reemplazarán TODOS los perfiles, bóvedas y repasos de este dispositivo por la copia del ${date}. ¿Continuar?`
+      if (!window.confirm(
+        `Se reemplazarán TODAS tus palabras, repasos y ajustes de este dispositivo por la copia del ${date}. ¿Continuar?`
       )) return;
       restoreBackup(backup);
       window.location.reload();
@@ -49,28 +48,12 @@ export default function BackupCard({ compact = false, hasExistingData = true }) 
     </p>
   );
 
-  if (compact) {
-    return (
-      <div className="flex flex-col items-center gap-2 text-center">
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className="text-xs text-slate-400 underline underline-offset-2 hover:text-amber-300"
-        >
-          ¿Ya usabas Lingua en otro sitio? Importar copia de seguridad
-        </button>
-        {fileInput}
-        {feedback}
-      </div>
-    );
-  }
-
   return (
     <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
       <div>
         <h2 className="text-sm font-bold text-white">Copia de seguridad</h2>
         <p className="text-xs text-slate-400 mt-1">
-          Tus perfiles, bóvedas y repasos se guardan solo en este dispositivo. Exporta una copia para
+          Tus palabras, repasos y ajustes se guardan solo en este dispositivo. Exporta una copia para
           pasarlos a otro móvil, a la app instalada o para no perderlos.
         </p>
       </div>

@@ -3,9 +3,9 @@ const TABS = [
   { id: 'friction', icon: '⚡', label: 'friction' },
   { id: 'srs', icon: '🔄', label: 'srs' },
   { id: 'vault', icon: '📦', label: 'vault' },
-  // La importación de videos sigue disponible desde Perfil.
+  // La importación de videos sigue disponible desde Ajustes.
   { id: 'evaluate', icon: '📝', label: 'evaluate' },
-  { id: 'profile', icon: '👤', label: 'profile' }
+  { id: 'profile', icon: '⚙️', label: 'profile' }
 ];
 
 export default function BottomNav({ activeTab, onSelectTab, translations }) {

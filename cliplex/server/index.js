@@ -78,7 +78,7 @@ function filterBlockedResponse(response, blockedIds, word, blockedChannels) {
   ));
   return clips.length
     ? { status: 200, body: clips }
-    : { status: 404, body: { error: `No quedan videos disponibles para "${word}" en este perfil.` } };
+    : { status: 404, body: { error: `No quedan videos disponibles para "${word}".` } };
 }
 
 app.get('/', (req, res) => {

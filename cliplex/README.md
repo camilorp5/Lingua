@@ -88,7 +88,7 @@ Requests to external services that fail show an error in the corresponding view;
 
 There are three ways, depending on what you need.
 
-**From the app.** Search for the word and add it to your vault. The API searches YouTube, downloads the transcripts, stores them in Qdrant and caches the search. The vault lives in the browser (`localStorage`), per profile.
+**From the app.** Search for the word and add it to your vault. The API searches YouTube, downloads the transcripts, stores them in Qdrant and caches the search. The vault lives in the browser (`localStorage`) of each device; there is no login.
 
 **Preload clips with `warm-cache`.** Use this to prepare words before using them, or when the API runs on Render (Render cannot download transcripts without a proxy, see [Render deployment](#render-deployment)):
 
@@ -164,7 +164,7 @@ The script:
 
 ### Deleted (banned) videos
 
-Deleting a video in the app bans it globally: it is never shown, cached or downloaded again, for any word or profile. The ban list lives in Qdrant (collection `<QDRANT_COLLECTION>-banned`, or `QDRANT_BANNED_COLLECTION`), so it survives Render redeploys and is shared by local servers, Render and the scripts. The app reads the list from `GET /api/clips/banned` when a profile is opened, every minute and when the tab regains focus, and hides those videos in every profile and device, including feeds that were already loaded. When a profile is opened, the browser also sends its locally saved deletions to `POST /api/clips/banned`. That picks up videos deleted before this feature existed.
+Deleting a video in the app bans it globally: it is never shown, cached or downloaded again, for any word or device. The ban list lives in Qdrant (collection `<QDRANT_COLLECTION>-banned`, or `QDRANT_BANNED_COLLECTION`), so it survives Render redeploys and is shared by local servers, Render and the scripts. The app reads the list from `GET /api/clips/banned` when a profile is opened, every minute and when the tab regains focus, and hides those videos in every profile and device, including feeds that were already loaded. When a profile is opened, the browser also sends its locally saved deletions to `POST /api/clips/banned`. That picks up videos deleted before this feature existed.
 
 To export deletions from the browser, run this in the app's developer console and save the result as a `.json` file:
 
@@ -215,8 +215,8 @@ ClipLex stores data in four places. This is what each one holds and how to clear
 | --- | --- | --- |
 | **Qdrant** (`QDRANT_COLLECTION`) | Downloaded transcripts, by video ID | Per word: `warm-cache -- --refresh`. Banned videos: `refresh-videos` |
 | **Qdrant** (`…-channels`, `…-banned`) | Preferred-channel videos; global ban list | `cache-channels -- --refresh` / `--prune`. The ban list is never cleared by the scripts |
-| **Local file** `server/cache/clip-cache.json` | Searches (30 days; "not found" 6 hours), word variants and flashcard content (180 days), per-profile blocks, resolved channels | Per word: `warm-cache -- --refresh`. Everything: stop the server and delete the file. `top-up-clips` only adds clips, it never clears |
-| **Browser** `localStorage` | Vault, profiles, settings, deleted videos | Developer tools → Application → Local Storage. Deleting it erases your vault |
+| **Local file** `server/cache/clip-cache.json` | Searches (30 days; "not found" 6 hours), word variants and flashcard content (180 days), per-device blocks, resolved channels | Per word: `warm-cache -- --refresh`. Everything: stop the server and delete the file. `top-up-clips` only adds clips, it never clears |
+| **Browser** `localStorage` | Vault, the device profile (random ID, no login), last-session settings (language to learn, interface language), deleted videos | Developer tools → Application → Local Storage. Deleting it erases your vault |
 
 ### Clear the whole local cache
 

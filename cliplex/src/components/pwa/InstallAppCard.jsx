@@ -26,7 +26,7 @@ function IosInstructions({ onClose }) {
         </ol>
         <p className="mt-3 text-xs text-amber-300">
           En iPhone, la app instalada no comparte datos con Safari. Si ya tienes palabras guardadas,
-          exporta primero tu copia en Perfil y luego impórtala dentro de la app.
+          exporta primero tu copia en Ajustes y luego impórtala dentro de la app.
         </p>
         <button
           type="button"
@@ -43,7 +43,7 @@ function IosInstructions({ onClose }) {
 // Botón "Instalar app": usa el diálogo del navegador cuando existe (Android, Chrome, Edge,
 // escritorio) y, en iOS, muestra cómo añadirla a la pantalla de inicio. Si la app ya está
 // instalada o el navegador no permite instalarla, no se muestra nada.
-export default function InstallAppCard({ compact = false }) {
+export default function InstallAppCard() {
   const { canPrompt, isIos, isInstalled, promptInstall } = usePwaInstall();
   const [showIosHelp, setShowIosHelp] = useState(false);
 
@@ -51,32 +51,22 @@ export default function InstallAppCard({ compact = false }) {
 
   const handleInstall = () => (canPrompt ? promptInstall() : setShowIosHelp(true));
 
-  const button = (
-    <button
-      type="button"
-      onClick={handleInstall}
-      className={compact
-        ? 'mx-auto rounded-full border border-slate-700 px-4 py-2 text-xs font-bold text-slate-200 hover:border-amber-400 hover:text-amber-300'
-        : 'rounded-xl bg-amber-400 py-2.5 text-sm font-bold text-black'}
-    >
-      📲 Instalar app
-    </button>
-  );
-
   return (
-    <>
-      {compact ? button : (
-        <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
-          <div>
-            <h2 className="text-sm font-bold text-white">Instalar Lingua</h2>
-            <p className="text-xs text-slate-400 mt-1">
-              Ábrela desde tu pantalla de inicio, a pantalla completa y sin la barra del navegador.
-            </p>
-          </div>
-          {button}
-        </section>
-      )}
+    <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
+      <div>
+        <h2 className="text-sm font-bold text-white">Instalar Lingua</h2>
+        <p className="text-xs text-slate-400 mt-1">
+          Ábrela desde tu pantalla de inicio, a pantalla completa y sin la barra del navegador.
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={handleInstall}
+        className="rounded-xl bg-amber-400 py-2.5 text-sm font-bold text-black"
+      >
+        📲 Instalar app
+      </button>
       {showIosHelp && <IosInstructions onClose={() => setShowIosHelp(false)} />}
-    </>
+    </section>
   );
 }
