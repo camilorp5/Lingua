@@ -36,6 +36,8 @@ import {
   setCachedValue,
   updateCachedValue
 } from './cache/cacheStore.js';
+import { createRateLimiter, getClientKey, sendRateLimited } from './security/rateLimit.js';
+import { isAcceptableWord } from './security/validation.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -45,10 +47,45 @@ const BLOCKED_MAX_ENTRIES = 50000;
 const VIDEO_ID_PATTERN = /^[\w-]{11}$/;
 const PROFILE_ID_PATTERN = /^[\w-]{1,100}$/;
 
-// Si quieres restringir a Vercel en producción, puedes pasar allowedOrigins;
-// si dejas app.use(cors()) abierto, funciona para pruebas y múltiples dominios.
+// Render pone un proxy delante: sin esto todas las peticiones parecerían venir de la misma IP
+// y los límites por IP no servirían. TRUST_PROXY=0 lo desactiva (servidor sin proxy).
+app.set('trust proxy', process.env.TRUST_PROXY === undefined ? 1 : Number(process.env.TRUST_PROXY) || false);
+app.disable('x-powered-by');
+
+// La API no usa cookies ni sesiones, así que un CORS abierto no expone datos de nadie.
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '100kb' }));
+
+// Cabeceras de seguridad básicas para una API que solo devuelve JSON y audio.
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer'
+  });
+  next();
+});
+
+// Límites por IP (ver security/rateLimit.js). Los valores son holgados para un uso normal y
+// solo frenan scripts. Cada límite se puede ajustar sin tocar código con variables de entorno.
+const limitFromEnv = (name, fallback) => {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+const HOUR_MS = 60 * 60 * 1000;
+const rateLimits = {
+  // Cualquier petición a la API.
+  api: createRateLimiter({ name: 'api', windowMs: 60 * 1000, max: limitFromEnv('RATE_LIMIT_API_PER_MINUTE', 240) }),
+  // Palabras que no están en caché y obligan a buscar (YouTube + Qdrant + subtítulos).
+  newSearches: createRateLimiter({ name: 'búsquedas nuevas', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_NEW_SEARCHES_PER_HOUR', 20) }),
+  // Llamadas que pueden acabar en Groq (significados y traducciones).
+  groq: createRateLimiter({ name: 'groq', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_GROQ_PER_HOUR', 300) }),
+  // Videos NUEVOS prohibidos para todos (eliminar video + sincronización del navegador).
+  bans: createRateLimiter({ name: 'prohibir videos', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_BANS_PER_HOUR', 30) }),
+  // Reportes de subtítulos.
+  reports: createRateLimiter({ name: 'reportes', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_REPORTS_PER_HOUR', 30) })
+};
+app.use('/api', rateLimits.api.middleware);
 
 function getBlockedKey(profileId, targetLang, normalizedWord) {
   return `${profileId}:${targetLang}:${normalizedWord}`;
@@ -95,6 +132,9 @@ app.get('/api/clips', async (req, res) => {
   if (typeof word !== 'string' || !word.trim()) {
     return res.status(400).json({ error: 'Falta la palabra' });
   }
+  if (!isAcceptableWord(word)) {
+    return res.status(400).json({ error: 'Palabra inválida' });
+  }
   if (!targetLang) {
     return res.status(400).json({ error: `Idioma no soportado: ${req.query.targetLang}` });
   }
@@ -119,6 +159,10 @@ app.get('/api/clips', async (req, res) => {
       const filtered = filterBlockedResponse(cachedResponse, blockedIds, word.trim(), blockedChannels);
       return res.status(filtered.status).json(filtered.body);
     }
+
+    // Solo cuenta lo que no estaba guardado: abrir palabras ya buscadas no tiene límite propio.
+    const allowance = rateLimits.newSearches.consume(getClientKey(req));
+    if (!allowance.allowed) return sendRateLimited(res, allowance, rateLimits.newSearches.name);
 
     const clips = await findClipsForWord(word.trim(), targetLang);
     console.log(`[Server] Clips encontrados para "${word}": ${clips.length}`);
@@ -218,6 +262,11 @@ app.post('/api/clips/block', async (req, res) => {
   const normalizedWord = normalizeSearchWord(word);
 
   try {
+    // Prohibir un video afecta a todos los usuarios: se limita por IP (los ya prohibidos no cuentan).
+    if (!(await getBannedVideoIds()).has(videoId)) {
+      const allowance = rateLimits.bans.consume(getClientKey(req));
+      if (!allowance.allowed) return sendRateLimited(res, allowance, rateLimits.bans.name);
+    }
     const blockedIds = await getBlockedVideoIds(profileId, targetLang, normalizedWord);
     blockedIds.add(videoId);
     await setCachedValue(
@@ -259,6 +308,8 @@ app.post('/api/clips/subtitle-report', async (req, res) => {
   if (!targetLang) {
     return res.status(400).json({ error: 'Idioma no soportado' });
   }
+  const reportAllowance = rateLimits.reports.consume(getClientKey(req));
+  if (!reportAllowance.allowed) return sendRateLimited(res, reportAllowance, rateLimits.reports.name);
 
   try {
     const report = await reportSubtitles({
@@ -307,7 +358,29 @@ app.post('/api/clips/banned', async (req, res) => {
     }));
 
   try {
-    const added = await banVideos(entries);
+    // Solo cuentan para el límite los videos que aún no estaban prohibidos.
+    const alreadyBanned = await getBannedVideoIds();
+    const newEntries = entries.filter((entry, index) => (
+      !alreadyBanned.has(entry.videoId) && entries.findIndex((other) => other.videoId === entry.videoId) === index
+    ));
+    let accepted = newEntries;
+    let limited = null;
+    if (newEntries.length) {
+      const key = getClientKey(req);
+      const allowance = rateLimits.bans.consume(key, newEntries.length);
+      if (!allowance.allowed) {
+        // Se guardan los que caben en el saldo; el navegador reintenta el resto otro día.
+        accepted = allowance.remaining > 0 && rateLimits.bans.consume(key, allowance.remaining).allowed
+          ? newEntries.slice(0, allowance.remaining)
+          : [];
+        limited = allowance;
+      }
+    }
+    const added = await banVideos(accepted);
+    if (limited) {
+      if (added.length) console.log(`[Server] ${added.length} videos eliminados sincronizados como prohibidos (resto limitado).`);
+      return sendRateLimited(res, limited, rateLimits.bans.name);
+    }
     if (added.length) console.log(`[Server] ${added.length} videos eliminados sincronizados como prohibidos.`);
     return res.json({ ok: true, received: entries.length, added: added.length });
   } catch (err) {
@@ -406,15 +479,15 @@ app.get('/api/flashcard-content', async (req, res) => {
   if (!FLASHCARD_LANGUAGES.includes(lang)) {
     return res.status(400).json({ error: 'Idioma no soportado' });
   }
-  if (!isValidFlashcardWord(word)) {
+  if (!isValidFlashcardWord(word) || !isAcceptableWord(word)) {
     return res.status(400).json({ error: 'Palabra inválida' });
   }
-  if (!isGroqConfigured()) {
-    return res.status(503).json({ error: 'Groq no está configurado (GROQ_API_KEY).' });
-  }
+  const groqAllowance = rateLimits.groq.consume(getClientKey(req));
+  if (!groqAllowance.allowed) return sendRateLimited(res, groqAllowance, rateLimits.groq.name);
 
   try {
-    const content = await getFlashcardContent(word, lang);
+    // Lo ya generado se sirve aunque Groq no esté disponible.
+    const content = await getFlashcardContent(word, lang, { canGenerate: isGroqConfigured() });
     return res.json({ word: word.trim(), lang, ...content });
   } catch (err) {
     const status = [422, 429, 503, 504].includes(err?.status) ? err.status : 502;
@@ -437,6 +510,8 @@ app.post('/api/translate-lines', async (req, res) => {
   }
   // Mismo idioma: no hay nada que traducir.
   if (from === to) return res.json({ translations: lines });
+  const translateAllowance = rateLimits.groq.consume(getClientKey(req));
+  if (!translateAllowance.allowed) return sendRateLimited(res, translateAllowance, rateLimits.groq.name);
   if (!isGroqConfigured()) {
     return res.status(503).json({ error: 'Groq no está configurado (GROQ_API_KEY).' });
   }

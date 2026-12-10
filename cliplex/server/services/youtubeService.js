@@ -8,6 +8,7 @@ import { fetchTranscript as fetchTranscriptFromLibrary } from 'youtube-transcrip
 import { cleanTranscriptText } from '../../shared/transcriptText.js';
 import { containsHangul } from '../../shared/hangul.js';
 import { getYtDlpNetworkArgs, youtubeFetch } from './youtubeNetwork.js';
+import { reserveYouTubeQuota } from '../security/youtubeQuota.js';
 import {
   getSearchRegionCode,
   getSubtitleLanguageRank,
@@ -55,6 +56,8 @@ function resolveYtDlpPath() {
 }
 
 async function fetchYouTubeJson(endpoint, params, apiKey) {
+  // Tope diario global (ver security/youtubeQuota.js): lanza 429 antes de gastar la cuota.
+  reserveYouTubeQuota(endpoint);
   const searchParams = new URLSearchParams({ ...params, key: apiKey });
   const response = await fetch(`${endpoint}?${searchParams}`);
   const data = await response.json().catch(() => null);

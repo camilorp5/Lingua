@@ -301,3 +301,25 @@ For a separately hosted frontend, set `VITE_API_BASE_URL` to the API origin at b
 | `npm run review-subtitles -- [--all] [--regenerate <id,id…\|all>] [--ban <id,id…>] [--dismiss <id,id…>] [--dry-run]` | Review subtitle reports sent from the app ([Subtitle reports](#subtitle-reports)) |
 | `npm run top-up-clips -- (--lang <code> <words...> \| --all [--lang <code>]) [--no-youtube] [--dry-run]` | Fill words up to 15 clips without clearing the search cache: preferred channels first, then Qdrant, then YouTube |
 | `npm run cache-channels -- [--lang <code>] [--refresh] [--prune] [--dry-run]` | Cache random long videos from the preferred channels |
+
+## Security limits
+
+The API has no accounts, so its protections focus on abuse of shared resources. All limits are per client IP and kept in memory, so they reset when the server restarts.
+
+| Protection | Default | Env var |
+|---|---|---|
+| Any `/api` request | 240 per minute | `RATE_LIMIT_API_PER_MINUTE` |
+| Searches for words that are not cached | 20 per hour | `RATE_LIMIT_NEW_SEARCHES_PER_HOUR` |
+| Flashcard content and subtitle translation (Groq) | 300 per hour | `RATE_LIMIT_GROQ_PER_HOUR` |
+| Newly banned videos (delete button + browser sync) | 30 per hour | `RATE_LIMIT_BANS_PER_HOUR` |
+| Subtitle reports | 30 per hour | `RATE_LIMIT_REPORTS_PER_HOUR` |
+| YouTube Data API units per day, whole server (Pacific day) | 9000 | `YOUTUBE_DAILY_QUOTA_BUDGET` |
+
+Other measures:
+
+- Words are validated before any search or Groq call: at most 60 characters, and only letters, digits, spaces, apostrophes, hyphens and dots.
+- `trust proxy` is set to 1 so Express sees the real client IP behind Render's proxy. Set `TRUST_PROXY=0` when there is no proxy.
+- The API sends `nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
+- `vercel.json` adds equivalent headers to the frontend. It keeps the referrer that YouTube embeds need and allows the microphone only for the app itself.
+
+A limited request gets HTTP 429 with a `Retry-After` header. Cached words, Qdrant results and stored flashcards keep working when the YouTube budget is exhausted.
