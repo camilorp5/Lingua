@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import BackupCard from '../pwa/BackupCard.jsx';
+import InstallAppCard from '../pwa/InstallAppCard.jsx';
 
 // Pantalla inicial: obliga a elegir un perfil existente o crear uno nuevo.
 export default function ProfileGate({ profiles, lastProfileId, onSelectProfile, onCreateProfile }) {
@@ -73,6 +75,9 @@ export default function ProfileGate({ profiles, lastProfileId, onSelectProfile, 
             </button>
           </div>
         </form>
+
+        <InstallAppCard compact />
+        <BackupCard compact hasExistingData={profiles.length > 0} />
       </div>
     </div>
   );

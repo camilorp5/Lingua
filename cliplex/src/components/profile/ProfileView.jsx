@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { LANGUAGES } from '../../config/languages.js';
+import BackupCard from '../pwa/BackupCard.jsx';
+import InstallAppCard from '../pwa/InstallAppCard.jsx';
 
 export default function ProfileView({
   profiles,
@@ -112,6 +114,9 @@ export default function ProfileView({
           })}
         </div>
       </section>
+
+      <InstallAppCard />
+      <BackupCard />
     </div>
   );
 }
