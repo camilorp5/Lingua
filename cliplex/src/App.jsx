@@ -21,7 +21,7 @@ import useProfileSettings from './hooks/useProfileSettings.js';
 import useWordClips from './hooks/useWordClips.js';
 import useWeeklyEvaluation from './hooks/useWeeklyEvaluation.js';
 import { limitClipsForStatus, mergeIntoFeedTail, sortByFeedPriority } from './utils/weeklyEvaluation.js';
-import { blockClip, evaluateSentence, fetchWordClips, importVideo } from './services/apiClient.js';
+import { blockClip, evaluateSentence, fetchWordClips, importVideo, reportClipSubtitles } from './services/apiClient.js';
 import { playLocalPronunciation, preloadPronunciations, stopPronunciation } from './services/pronunciationAudio.js';
 
 const EMPTY_VAULT = [];
@@ -456,6 +456,18 @@ export default function App() {
     }
   }
 
+  // El error se propaga: la tarjeta muestra si el reporte se envió o no.
+  function handleReportSubtitles(clip, word) {
+    return reportClipSubtitles({
+      profileId: activeProfileId,
+      word,
+      targetLang: clip.feedLang || targetLang,
+      videoId: clip.videoId,
+      startSec: clip.startSec,
+      lines: clip.lines
+    });
+  }
+
   async function processImportedLink() {
     if (!importUrl.trim()) return;
     setIsProcessingImport(true);
@@ -594,6 +606,7 @@ export default function App() {
                   onSelectWord={(selection) => setSelectedWordModal({ ...selection, targetLang })}
                   onNextClip={goToNextClip}
                   onRemoveClip={handleRemoveClip}
+                  onReportSubtitles={handleReportSubtitles}
                 />
               )}
               {activeTab === 'friction' && (

@@ -4,6 +4,7 @@ import express from 'express';
 import cors from 'cors';
 import { findClipsForWord, listCachedWordCounts } from './services/youtubeService.js';
 import { banVideos, getBannedVideoIds } from './services/bannedVideos.js';
+import { reportSubtitles } from './services/subtitleReports.js';
 import { getBlockedChannels, isChannelBlocked } from './services/blockedChannels.js';
 import { logYouTubeNetworkConfig } from './services/youtubeNetwork.js';
 import { resolveAppLanguage } from './services/languagePolicy.js';
@@ -239,6 +240,39 @@ app.post('/api/clips/block', async (req, res) => {
   } catch (err) {
     console.error('[Server] Error en /api/clips/block:', err);
     return res.status(500).json({ error: 'No se pudo eliminar el video' });
+  }
+});
+
+// Reporte de subtítulos con errores (menú ⋮ del feed). Solo se guarda: el video sigue
+// mostrándose hasta que se revise con `npm run review-subtitles`.
+app.post('/api/clips/subtitle-report', async (req, res) => {
+  const { profileId, word, videoId, startSec, lines } = req.body || {};
+  const targetLang = resolveAppLanguage(req.body?.targetLang ?? 'en');
+
+  if (typeof profileId !== 'string' || !PROFILE_ID_PATTERN.test(profileId)) {
+    return res.status(400).json({ error: 'Perfil inválido' });
+  }
+  if (typeof videoId !== 'string' || !VIDEO_ID_PATTERN.test(videoId)) {
+    return res.status(400).json({ error: 'Video inválido' });
+  }
+  if (!targetLang) {
+    return res.status(400).json({ error: 'Idioma no soportado' });
+  }
+
+  try {
+    const report = await reportSubtitles({
+      videoId,
+      profileId,
+      word: typeof word === 'string' && word.trim() ? normalizeSearchWord(word).slice(0, 100) : undefined,
+      lang: targetLang,
+      startSec: Number(startSec),
+      lines
+    });
+    console.log(`[Server] Subtítulos de ${videoId} reportados (${report.reportCount} reportes, perfil ${profileId}).`);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('[Server] Error en /api/clips/subtitle-report:', err);
+    return res.status(503).json({ error: 'No se pudo guardar el reporte' });
   }
 });
 

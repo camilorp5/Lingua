@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import YouTube from 'react-youtube';
+import ReelActionsMenu from './ReelActionsMenu.jsx';
 import TranscriptLyrics from './TranscriptLyrics.jsx';
 import useFitMode from '../../hooks/useFitMode.js';
 import { useLineTranslations, useSubtitleTranslationToggle } from '../../hooks/useSubtitleTranslation.js';
@@ -94,6 +95,7 @@ export default function ReelCard({
   uiLang,
   onWordTap,
   onRemove,
+  onReportSubtitles,
 }) {
   const playerRef = useRef(null);
   const cardRef = useRef(null);
@@ -455,7 +457,7 @@ export default function ReelCard({
       {/* Controles superiores: creador a la izquierda; a la derecha encuadre, velocidad y acciones.
           Las acciones van en la misma columna para que nunca se monten sobre los controles
           cuando estos ocupan dos filas en pantallas estrechas. */}
-      <div className="absolute top-0 left-0 right-0 z-20 p-[clamp(0.5rem,1.5cqh,0.75rem)] flex items-start justify-between gap-2">
+      <div className="absolute top-0 left-0 right-0 z-[25] p-[clamp(0.5rem,1.5cqh,0.75rem)] flex items-start justify-between gap-2">
         <span className="min-w-0 max-w-[40%] shrink truncate text-xs font-bold text-white bg-black/60 px-2.5 py-1 rounded-full backdrop-blur-md">
           {clip?.creator || '@youtube'}
         </span>
@@ -518,36 +520,18 @@ export default function ReelCard({
             </div>
           </div>
 
-          {/* Acciones del video: abrir en YouTube y eliminar */}
+          {/* Menú ⋮: abrir en YouTube, reportar subtítulos y eliminar. */}
           {clip?.videoId && (
-            <div className="flex flex-col gap-2">
-              <a
-                href={youtubeUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={pausePlayer}
-                aria-label="Abrir en YouTube"
-                title="Abrir en YouTube"
-                className="flex h-[clamp(2rem,5.5cqh,2.5rem)] w-[clamp(2rem,5.5cqh,2.5rem)] items-center justify-center rounded-full border border-white/10 bg-black/70 text-white backdrop-blur-md transition-colors hover:bg-red-600"
-              >
-                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 fill-current">
-                  <path d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12a26 26 0 0 0 .4 4.8 2.5 2.5 0 0 0 1.8 1.8C5.8 19 12 19 12 19s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8A26 26 0 0 0 22 12a26 26 0 0 0-.4-4.8ZM10 15V9l5.2 3L10 15Z" />
-                </svg>
-              </a>
-              {onRemove && (
-                <button
-                  type="button"
-                  onClick={handleRemove}
-                  aria-label="Eliminar video"
-                  title="Eliminar video (no volver a mostrarlo)"
-                  className="flex h-[clamp(2rem,5.5cqh,2.5rem)] w-[clamp(2rem,5.5cqh,2.5rem)] items-center justify-center rounded-full border border-white/10 bg-black/70 text-white backdrop-blur-md transition-colors hover:bg-rose-600"
-                >
-                  <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 fill-none stroke-current" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
-                  </svg>
-                </button>
-              )}
-            </div>
+            <ReelActionsMenu
+              key={clip.videoId}
+              videoId={clip.videoId}
+              youtubeUrl={youtubeUrl}
+              isActive={isActive}
+              canReport={lines.length > 0}
+              onOpenYoutube={pausePlayer}
+              onReportSubtitles={onReportSubtitles}
+              onRemove={onRemove ? handleRemove : undefined}
+            />
           )}
         </div>
       </div>

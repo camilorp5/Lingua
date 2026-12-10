@@ -20,6 +20,9 @@ All commands run from the `cliplex/` folder. Arguments for scripts go after `--`
 | Refresh only some words | `npm run refresh-videos -- --lang pt saudade chapéu` |
 | Ban videos by ID | `npm run refresh-videos -- --ban VIDEOID1,VIDEOID2` |
 | Import deletions exported from the browser | `npm run refresh-videos -- --import deleted.json` |
+| List subtitle reports sent from the app | `npm run review-subtitles` |
+| Re-download the subtitles of reported videos | `npm run review-subtitles -- --regenerate VIDEOID1,VIDEOID2` (or `all`) |
+| Ban / dismiss a reported video | `npm run review-subtitles -- --ban VIDEOID` / `--dismiss VIDEOID` |
 | Cache videos from the preferred channels | `npm run cache-channels` |
 | Pick new random videos from the preferred channels | `npm run cache-channels -- --refresh` |
 | Remove videos of channels deleted from the config | `npm run cache-channels -- --prune` |
@@ -28,7 +31,7 @@ All commands run from the `cliplex/` folder. Arguments for scripts go after `--`
 | Lint | `npm run lint` |
 | Build the frontend | `npm run build` (preview it with `npm run preview`) |
 
-Every script that changes data accepts `--dry-run`, which only prints what would happen. Run `warm-cache`, `refresh-videos`, `top-up-clips` and `cache-channels` from your own network (residential IP), with the production Qdrant variables in `.env`. See [Caches](#caches) for what each one clears.
+Every script that changes data accepts `--dry-run`, which only prints what would happen. Run `warm-cache`, `refresh-videos`, `top-up-clips`, `cache-channels` and `review-subtitles` from your own network (residential IP), with the production Qdrant variables in `.env`. See [Caches](#caches) for what each one clears.
 
 ## Structure
 
@@ -169,6 +172,21 @@ To export deletions from the browser, run this in the app's developer console an
 copy(localStorage.getItem('clipLex_blocked_videos'))
 ```
 
+### Subtitle reports
+
+The ⋮ menu of every video in the feed has **Report subtitles**. A report is stored in Qdrant (collection `<QDRANT_COLLECTION>-subtitle-reports`, or `QDRANT_SUBTITLE_REPORTS_COLLECTION`), one entry per video, with the profiles and words that reported it and a copy of the subtitle lines the user saw. Reported videos keep showing until you review them:
+
+```bash
+npm run review-subtitles                         # pending reports, most reported first
+npm run review-subtitles -- --all                # include reviewed ones
+npm run review-subtitles -- --regenerate ID1,ID2 # delete cached transcript, re-search its words, print before/after lines
+npm run review-subtitles -- --regenerate all     # every pending report
+npm run review-subtitles -- --ban ID1            # subtitles can't be fixed: ban the video and refill its words
+npm run review-subtitles -- --dismiss ID1        # report was wrong
+```
+
+Each action marks the report as reviewed. A new report on a reviewed video makes it pending again.
+
 ### Preferred channels
 
 `server/config/preferredChannels.js` maps each language to YouTube channel handles, for example `pt: ['@portadosfundos']`. `npm run cache-channels` picks 10 random videos longer than 10 minutes from each channel. The videos must have subtitles in that language and must not be banned. Their transcripts go to Qdrant, in the `<QDRANT_COLLECTION>-channels` collection (or `QDRANT_CHANNELS_COLLECTION`).
@@ -271,5 +289,6 @@ For a separately hosted frontend, set `VITE_API_BASE_URL` to the API origin at b
 | `npm test` | Server tests (`server/tests/*.test.js`) |
 | `npm run warm-cache -- --lang <code> [--refresh] [--dry-run] <words...>` | Preload words into Qdrant; with `--refresh`, delete their cached videos and searches first |
 | `npm run refresh-videos -- [--lang <code>] [--import <file.json>] [--ban <id,id…>] [--dry-run] [words...]` | Refresh current words' videos, never bringing back banned ones |
+| `npm run review-subtitles -- [--all] [--regenerate <id,id…\|all>] [--ban <id,id…>] [--dismiss <id,id…>] [--dry-run]` | Review subtitle reports sent from the app ([Subtitle reports](#subtitle-reports)) |
 | `npm run top-up-clips -- (--lang <code> <words...> \| --all [--lang <code>]) [--no-youtube] [--dry-run]` | Fill words up to 10 clips without clearing the search cache: preferred channels first, then Qdrant, then YouTube |
 | `npm run cache-channels -- [--lang <code>] [--refresh] [--prune] [--dry-run]` | Cache random long videos from the preferred channels |

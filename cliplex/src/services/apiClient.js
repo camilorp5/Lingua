@@ -209,6 +209,29 @@ export async function blockClip({ profileId, word, targetLang, videoId }) {
   return data;
 }
 
+// Reporta errores en los subtítulos de un clip. Se envían las líneas tal y como se vieron
+// para poder compararlas al revisar (npm run review-subtitles).
+export async function reportClipSubtitles({ profileId, word, targetLang, videoId, startSec, lines }) {
+  const res = await fetch(`${API_BASE_URL}/api/clips/subtitle-report`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      profileId,
+      word,
+      targetLang,
+      videoId,
+      startSec,
+      lines: (lines || []).map(({ text, startSec: lineStart, endSec }) => ({ text, startSec: lineStart, endSec }))
+    }),
+  });
+  const data = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    throw new Error(data?.error || `Error HTTP ${res.status}`);
+  }
+  return data;
+}
+
 // Traducciones ya pedidas en esta sesión (y peticiones en curso), por idiomas y texto.
 const lineTranslationRequests = new Map();
 

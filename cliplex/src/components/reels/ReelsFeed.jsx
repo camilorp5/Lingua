@@ -27,6 +27,7 @@ export default function ReelsFeed({
   onActiveIndexChange,
   onNearEnd,
   onRemoveClip,
+  onReportSubtitles,
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [playerIndex, setPlayerIndex] = useState(0);
@@ -127,6 +128,7 @@ export default function ReelsFeed({
             onToggleTranslation={onToggleTranslation}
             onSaveVault={onToggleVault}
             onRemove={onRemoveClip ? () => onRemoveClip(item, item.keyword || keyword) : undefined}
+            onReportSubtitles={onReportSubtitles ? () => onReportSubtitles(item, item.keyword || keyword) : undefined}
             onWordTap={(cleanWord, sentenceContext) =>
               onSelectWord?.({ word: cleanWord, sentenceContext })
             }
