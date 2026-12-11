@@ -74,6 +74,8 @@ export function pickGameEntries(vaultWords, { count = 8, statuses = {}, random =
     seen.add(key);
     const content = getCardContent(entry);
     const item = { key, word, meaning: content.meaning.trim(), example: content.example.trim() };
+    // Cuándo se guardó (para dar prioridad a las palabras nuevas, p. ej. en las historias).
+    if (entry.savedAt) item.savedAt = entry.savedAt;
     if (filter(item)) entries.push(item);
   }
   return shuffle(entries, random)

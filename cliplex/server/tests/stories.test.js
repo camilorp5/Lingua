@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clearStoryListCache, getStoriesForVault, getStoryWordCount, normalizeStory } from '../services/stories.js';
+import { clearFailedStoryWords, clearStoryListCache, getStoriesForVault, getStoriesForVaultDetailed, getStoryWordCount, normalizeStory, selectStoriesByCoverage } from '../services/stories.js';
 import { gradeStory, parseStory, storyPlainText } from '../../src/utils/games/story.js';
 
 const filler = Array.from({ length: 40 }, (_, index) => `palavra${index}`).join(' ');
@@ -87,4 +87,78 @@ test('getStoriesForVault answers at once when it already has stories and generat
   release();
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(store.stories.length, 3);
+});
+
+const okStory = async ({ words }) => ({ title: 'Nova', story: `${words.map((word) => `[[${word}]]`).join(' e ')}. ${filler}` });
+
+test('selectStoriesByCoverage: cada historia elegida aporta palabras nuevas antes de repetir', () => {
+  const candidates = [
+    { story: { id: 'ab' }, keys: ['a', 'b'], complete: true, sort: 0.1 },
+    { story: { id: 'ab2' }, keys: ['a', 'b'], complete: true, sort: 0.2 },
+    { story: { id: 'cd' }, keys: ['c', 'd'], complete: true, sort: 0.3 },
+    { story: { id: 'ce' }, keys: ['c', 'e'], complete: true, sort: 0.4 }
+  ];
+  // "e" es nueva (peso 4): la historia que la contiene va primero.
+  const weightOf = (key) => (key === 'e' ? 4 : 1);
+  assert.deepEqual(selectStoriesByCoverage(candidates, weightOf, 3).map(({ story }) => story.id), ['ce', 'ab', 'cd']);
+});
+
+test('getStoriesForVault: con historias de sobra, una palabra NUEVA sin historia se escribe y sale ya', async () => {
+  clearStoryListCache();
+  clearFailedStoryWords();
+  const old = ['chapéu', 'boné', 'polvo', 'rolê'];
+  const store = memoryStore(Array.from({ length: 6 }, (_, index) => (
+    { id: `o${index}`, lang: 'pt', text: 'x', words: [old[index % 4], old[(index + 1) % 4]] }
+  )));
+  const vault = [...old, 'aconchegar'];
+  const result = await getStoriesForVaultDetailed('pt', vault, {
+    store, generate: okStory, allowGenerate: () => true, newWords: ['aconchegar'], now: 10, random: () => 0.3
+  });
+  assert.ok(result.stories[0].words.includes('aconchegar'), JSON.stringify(result.stories[0].words));
+  assert.equal(result.stories.length, 5);
+  assert.deepEqual(result.pendingWords, []);
+  assert.ok(store.stories.some((story) => story.words.includes('aconchegar')));
+});
+
+test('getStoriesForVault: palabras antiguas sin historia se escriben en segundo plano y se avisan', async () => {
+  clearStoryListCache();
+  clearFailedStoryWords();
+  const store = memoryStore(Array.from({ length: 5 }, (_, index) => ({ id: `o${index}`, lang: 'pt', text: 'x', words: ['chapéu', 'boné'] })));
+  const result = await getStoriesForVaultDetailed('pt', ['chapéu', 'boné', 'soneca'], {
+    store, generate: okStory, allowGenerate: () => true, now: 11
+  });
+  assert.equal(result.stories.length, 5);
+  assert.deepEqual(result.pendingWords, ['soneca']);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(store.stories.some((story) => story.words.includes('soneca')));
+});
+
+test('getStoriesForVault: si la palabra nueva tarda, la partida empieza y la historia queda para después', async () => {
+  clearStoryListCache();
+  clearFailedStoryWords();
+  const store = memoryStore([{ id: 'a', lang: 'pt', text: 'x', words: ['chapéu', 'boné'] }]);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const slow = async (input) => { await gate; return okStory(input); };
+  const result = await getStoriesForVaultDetailed('pt', ['chapéu', 'boné', 'saideira'], {
+    store, generate: slow, allowGenerate: () => true, newWords: ['saideira'], now: 12, newWordWaitMs: 5
+  });
+  assert.deepEqual(result.stories.map((story) => story.id), ['a']);
+  assert.deepEqual(result.pendingWords, ['saideira']);
+  release();
+});
+
+test('getStoriesForVault: una palabra con la que el modelo falla no se reintenta en cada partida', async () => {
+  clearStoryListCache();
+  clearFailedStoryWords();
+  const store = memoryStore(Array.from({ length: 5 }, (_, index) => ({ id: `o${index}`, lang: 'pt', text: 'x', words: ['chapéu', 'boné'] })));
+  let calls = 0;
+  const bad = async () => { calls += 1; return { title: '', story: 'nada' }; };
+  const options = { store, generate: bad, allowGenerate: () => true, newWords: ['xyzzy'], now: 20 };
+  await getStoriesForVaultDetailed('pt', ['chapéu', 'boné', 'xyzzy'], options);
+  const afterFirst = calls;
+  assert.ok(afterFirst > 0);
+  const second = await getStoriesForVaultDetailed('pt', ['chapéu', 'boné', 'xyzzy'], { ...options, now: 21 });
+  assert.equal(calls, afterFirst);
+  assert.deepEqual(second.pendingWords, []);
 });

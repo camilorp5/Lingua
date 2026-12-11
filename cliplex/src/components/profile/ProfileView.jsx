@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { LANGUAGES } from '../../config/languages.js';
 import BackupCard from '../pwa/BackupCard.jsx';
 import { CHALLENGE_FREQUENCIES } from '../../utils/feedMix.js';
 import { DAILY_GOALS } from '../../utils/dailyProgress.js';
 import InstallAppCard from '../pwa/InstallAppCard.jsx';
+import StatsView from '../stats/StatsView.jsx';
 import { getUiLocale, t } from '../../i18n/index.js';
 
 // Ajustes del dispositivo (ya no hay perfiles: el dispositivo es el perfil).
@@ -57,7 +59,8 @@ function ProgressCard({ progress }) {
   );
 }
 
-export default function ProfileView({ settings, onUpdate, onOpenImport, progress }) {
+export default function ProfileView({ settings, onUpdate, onOpenImport, progress, statsData }) {
+  const [showStats, setShowStats] = useState(false);
   const learning = settings.learning;
   const updateLearning = (patch) => onUpdate({ learning: { ...learning, ...patch } });
 
@@ -66,6 +69,10 @@ export default function ProfileView({ settings, onUpdate, onOpenImport, progress
       ? settings.learningLanguages.filter((language) => language !== code)
       : [...settings.learningLanguages, code];
     if (learningLanguages.length) onUpdate({ learningLanguages });
+  }
+
+  if (showStats) {
+    return <StatsView progress={progress} {...statsData} onBack={() => setShowStats(false)} />;
   }
 
   return (
@@ -79,6 +86,19 @@ export default function ProfileView({ settings, onUpdate, onOpenImport, progress
       </header>
 
       {progress && <ProgressCard progress={progress} />}
+      {progress && (
+        <button
+          type="button"
+          onClick={() => setShowStats(true)}
+          className="-mt-2 flex items-center justify-between rounded-2xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-left hover:border-sky-400/60"
+        >
+          <span>
+            <span className="block text-sm font-bold text-white">📊 {t('Ver estadísticas')}</span>
+            <span className="block text-[11px] text-slate-400">{t('Tendencias, constancia, horarios, juegos y evaluaciones.')}</span>
+          </span>
+          <span aria-hidden="true" className="text-lg text-sky-200">→</span>
+        </button>
+      )}
 
       <section className={sectionClass}>
         <div>

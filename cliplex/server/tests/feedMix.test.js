@@ -65,6 +65,7 @@ test('construye retos con una sola respuesta correcta', () => {
       recentClips: [clip('saudade', 1), clip('boné', 2)],
       vaultWords,
       poolWords: ['boné', 'saudade', 'rolê', 'soneca'],
+      categories: ['choice'],
       random: seededRandom(`s${seed}`)
     });
     assert.ok(challenge, 'hay material para un reto');

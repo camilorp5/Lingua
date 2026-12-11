@@ -10,7 +10,7 @@ import { getBlockedChannels, isChannelBlocked } from './services/blockedChannels
 import { logYouTubeNetworkConfig } from './services/youtubeNetwork.js';
 import { resolveAppLanguage } from './services/languagePolicy.js';
 import { FLASHCARD_LANGUAGES, getFlashcardContent, isValidFlashcardWord } from './services/flashcardContent.js';
-import { STORY_LANGUAGES, getStoriesForVault } from './services/stories.js';
+import { STORY_LANGUAGES, getStoriesForVaultDetailed } from './services/stories.js';
 import { isGroqConfigured, reviewLearnerSentence } from './services/groqService.js';
 import { getWordClues } from './services/wordClues.js';
 import { TRANSLATION_LANGUAGES, getCachedLineTranslations, getLineTranslations, normalizeTranslationLines } from './services/subtitleTranslation.js';
@@ -681,8 +681,9 @@ app.post('/api/review-sentence', async (req, res) => {
   }
 });
 
-// Historias para "Completa la historia": las guardadas que usan palabras de la bóveda y, si no
-// hay suficientes, alguna nueva generada con Groq (cuenta para el límite de Groq).
+// Historias para "Completa la historia": las guardadas que cubren más palabras de la bóveda
+// (primero las nuevas) y, para las palabras que aún no salen en ninguna historia, alguna nueva
+// generada con Groq (cuenta para el límite de Groq).
 const MAX_STORY_VAULT_WORDS = 300;
 app.post('/api/stories', async (req, res) => {
   const lang = resolveAppLanguage(req.body?.lang ?? '');
@@ -700,11 +701,13 @@ app.post('/api/stories', async (req, res) => {
   }
   const clientKey = getClientKey(req);
   try {
-    const stories = await getStoriesForVault(lang, words, {
+    const { stories, pendingWords } = await getStoriesForVaultDetailed(lang, words, {
       priorityWords: clean(req.body?.priorityWords),
+      // Palabras añadidas hace poco: se busca que salgan ya en la partida.
+      newWords: clean(req.body?.newWords),
       allowGenerate: (units) => isGroqConfigured() && rateLimits.groq.consume(clientKey, units).allowed
     });
-    return res.json({ lang, stories });
+    return res.json({ lang, stories, pendingWords });
   } catch (err) {
     console.error('[Server] Error en /api/stories:', err?.message || err);
     return res.status(502).json({ error: 'No se pudieron cargar las historias.' });

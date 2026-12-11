@@ -306,7 +306,7 @@ For a separately hosted frontend, set `VITE_API_BASE_URL` to the API origin at b
 | `npm run review-subtitles -- [--all] [--regenerate <id,id…\|all>] [--ban <id,id…>] [--dismiss <id,id…>] [--dry-run]` | Review subtitle reports sent from the app ([Subtitle reports](#subtitle-reports)) |
 | `npm run top-up-clips -- (--lang <code> <words...> \| --all [--lang <code>]) [--no-youtube] [--dry-run]` | Fill words up to 15 clips without clearing the search cache: preferred channels first, then Qdrant, then YouTube |
 | `npm run warm-search-results -- [--lang <code>] [--force]` | Save the finished clip list of every word that has stored videos to Qdrant, without YouTube. Run it after changing the search logic or `SEARCH_CACHE_VERSION` |
-| `npm run generate-stories -- [--lang <code>] [--count 50]` | Write short stories for the *Completa la historia* game with Groq (2–4 words that already have videos per story) and save them to Qdrant, up to `--count` per language. Incremental; the server also writes new ones on demand when a vault has too few |
+| `npm run generate-stories -- [--lang <code>] [--count 50]` | Write short stories for the *Completa la historia* game with Groq (2–4 words that already have videos per story) and save them to Qdrant, up to `--count` per language. Incremental. The server also writes stories on demand for vault words that no stored story uses yet (up to 2 per game): words saved in the last 14 days get theirs in the same game (waits up to 15 s), older ones in the background. Each game picks the stored stories that cover the most vault words, new and red/yellow ones first |
 | `npm run cache-channels -- [--lang <code>] [--refresh] [--prune] [--dry-run]` | Cache random long videos from the preferred channels |
 
 ## Security limits

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import ReelCard from './ReelCard';
 import ChallengeCard from './ChallengeCard.jsx';
-import { buildFeedItems, isChallengeAnswerCorrect } from '../../utils/feedMix.js';
+import { buildFeedItems } from '../../utils/feedMix.js';
 import { shouldSaveData } from '../../utils/dataSaver.js';
 import { getReelClipKey } from '../../utils/reelClipKey.js';
 import { t } from '../../i18n/index.js';
@@ -40,6 +40,10 @@ export default function ReelsFeed({
   hideKeyword = false,
   onChallengeAnswered,
   onPlayWordAudio,
+  // Frase de un reto (dictado o traducción): (frase, idioma, velocidad).
+  onPlaySentenceAudio,
+  // Colores de la evaluación semanal (las palabras verdes van en nivel difícil).
+  wordStatuses,
   onClipWatched,
   onGoToVault,
 }) {
@@ -62,9 +66,9 @@ export default function ReelsFeed({
   const canListen = typeof window !== 'undefined' && ('speechSynthesis' in window || Boolean(onPlayWordAudio));
   const items = useMemo(() => (
     Array.isArray(feedClips) && challengeEvery
-      ? buildFeedItems(clips, { every: challengeEvery, vaultWords, canListen })
+      ? buildFeedItems(clips, { every: challengeEvery, vaultWords, canListen, uiLang, statuses: wordStatuses })
       : clips.map((clip, clipIndex) => ({ kind: 'clip', clip, clipIndex }))
-  ), [canListen, challengeEvery, clips, feedClips, vaultWords]);
+  ), [canListen, challengeEvery, clips, feedClips, uiLang, vaultWords, wordStatuses]);
   const [challengeAnswers, setChallengeAnswers] = useState({});
 
   const keyword = word?.word || '';
@@ -166,10 +170,11 @@ export default function ReelsFeed({
               isActive={index === activeIndex}
               answer={challengeAnswers[entry.id]}
               onPlayWord={onPlayWordAudio}
-              onAnswer={(optionIndex) => {
-                if (challengeAnswers[entry.id] !== undefined) return;
-                setChallengeAnswers((current) => ({ ...current, [entry.id]: optionIndex }));
-                onChallengeAnswered?.(entry.challenge, isChallengeAnswerCorrect(entry.challenge, optionIndex), entry.clipIndex);
+              onPlaySentence={onPlaySentenceAudio}
+              onAnswer={(result) => {
+                if (challengeAnswers[entry.id]) return;
+                setChallengeAnswers((current) => ({ ...current, [entry.id]: result }));
+                onChallengeAnswered?.(entry.challenge, result.correct, entry.clipIndex);
               }}
               onContinue={() => scrollToItem(index + 1)}
             />

@@ -142,13 +142,20 @@ export function getLanguageClips(days, rangeDays, todayKey = getDayKey()) {
   return Object.entries(totals).map(([lang, clips]) => ({ lang, clips })).sort((left, right) => right.clips - left.clips);
 }
 
-/** Palabras de la bóveda por color de la última evaluación: { green, yellow, red, none }. */
-export function getStatusBreakdown(vaults, statusesByLanguage) {
+/**
+ * Palabras de la bóveda por el color de su ÚLTIMA evaluación: { green, yellow, red, none }.
+ * `languages`: { [idioma]: { words: { [clave]: { status } } } } (datos guardados de la evaluación
+ * semanal). Se usa el último resultado y no el color vigente: una palabra dominada sigue contando
+ * como dominada aunque esta semana le toque repaso.
+ */
+export function getStatusBreakdown(vaults, languages) {
   const counts = { green: 0, yellow: 0, red: 0, none: 0 };
   for (const [lang, words] of Object.entries(vaults || {})) {
+    const results = languages?.[lang]?.words || {};
     for (const entry of words || []) {
-      const status = statusesByLanguage?.[lang]?.[entry.word.toLocaleLowerCase()];
-      counts[status in counts ? status : 'none'] += 1;
+      const key = entry.word.toLocaleLowerCase();
+      const status = (results[key] || results[`${lang}:${key}`])?.status;
+      counts[status in counts && status !== 'none' ? status : 'none'] += 1;
     }
   }
   return counts;
@@ -203,4 +210,52 @@ export function getHardestWords(vaults, languages, limit = 5) {
 export function getDaysSinceFirstActivity(days, todayKey = getDayKey()) {
   const first = Object.keys(days || {}).filter((key) => getDayPoints(days[key]) > 0).sort()[0];
   return first ? Math.round((parseDayKey(todayKey) - parseDayKey(first)) / DAY_MS) + 1 : 0;
+}
+
+/**
+ * Tendencia lineal (mínimos cuadrados) de `field` a lo largo de la serie:
+ * { slope (unidades por día), intercept, r2 }; null con menos de 3 días o sin variación.
+ */
+export function getTrend(series, field = 'points') {
+  const n = series.length;
+  if (n < 3) return null;
+  const ys = series.map((day) => day[field] || 0);
+  const meanX = (n - 1) / 2;
+  const meanY = ys.reduce((sum, value) => sum + value, 0) / n;
+  let sxy = 0;
+  let sxx = 0;
+  let syy = 0;
+  ys.forEach((y, x) => {
+    sxy += (x - meanX) * (y - meanY);
+    sxx += (x - meanX) ** 2;
+    syy += (y - meanY) ** 2;
+  });
+  if (!syy) return null;
+  const slope = sxy / sxx;
+  return { slope, intercept: meanY - slope * meanX, r2: (sxy * sxy) / (sxx * syy) };
+}
+
+/** Media de puntos por día de la semana (lunes = 0) en el periodo: [{ weekday, average, days }]. */
+export function getWeekdayProfile(series) {
+  const totals = Array.from({ length: 7 }, (_, weekday) => ({ weekday, points: 0, days: 0 }));
+  for (const day of series) {
+    const weekday = (parseDayKey(day.key).getDay() + 6) % 7;
+    totals[weekday].points += day.points;
+    totals[weekday].days += 1;
+  }
+  return totals.map(({ weekday, points, days }) => ({ weekday, days, average: days ? points / days : 0 }));
+}
+
+/** Hora con más actividad en el mapa de calor: { hour, count } o null si no hay datos. */
+export function getPeakHour(grid) {
+  const byHour = Array(24).fill(0);
+  grid.forEach((row) => row.forEach((count, hour) => { byHour[hour] += count; }));
+  const max = Math.max(...byHour);
+  return max > 0 ? { hour: byHour.indexOf(max), count: max } : null;
+}
+
+/** Nivel 0–4 de un valor para una escala secuencial (0 = sin actividad). */
+export function getLevel(value, max) {
+  if (!value || !max) return 0;
+  return Math.min(4, Math.max(1, Math.ceil((value / max) * 4)));
 }

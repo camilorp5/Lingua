@@ -11,6 +11,10 @@ const GRADE_STYLES = {
   wrong: 'border-rose-400 bg-rose-500/15 text-rose-200'
 };
 
+// Palabras guardadas en estos días cuentan como "nuevas": el servidor intenta que salgan ya.
+const NEW_WORD_DAYS = 14;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 function keyOf(word) {
   return String(word || '').normalize('NFC').trim().toLocaleLowerCase();
 }
@@ -23,7 +27,7 @@ function keyOf(word) {
  */
 export default function StoryGame({ entries, statuses = {}, lang, onResult, onBack, onPlaySentence }) {
   const [request, setRequest] = useState(0);
-  const [state, setState] = useState({ status: 'loading', stories: [], error: '' });
+  const [state, setState] = useState({ status: 'loading', stories: [], pendingWords: [], error: '' });
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState({});
   const [grades, setGrades] = useState(null);
@@ -36,23 +40,30 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
   const [priorityWords] = useState(() => entries
     .filter((entry) => statuses[entry.key] === 'red' || statuses[entry.key] === 'yellow')
     .map((entry) => entry.word));
+  // Las guardadas hace poco: si aún no tienen historia, el servidor escribe una para esta partida.
+  const [newWords] = useState(() => {
+    const since = Date.now() - NEW_WORD_DAYS * DAY_MS;
+    return entries.filter((entry) => Date.parse(entry.savedAt) >= since).map((entry) => entry.word);
+  });
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchStories({ lang, words, priorityWords, signal: controller.signal })
-      .then((stories) => setState({ status: 'ready', stories: shuffle(stories), error: '' }))
+    fetchStories({ lang, words, priorityWords, newWords, signal: controller.signal })
+      // El servidor ya las ordena para cubrir el máximo de palabras (primero las nuevas).
+      .then(({ stories, pendingWords }) => setState({ status: 'ready', stories, pendingWords, error: '' }))
       .catch((error) => {
         if (error.name === 'AbortError') return;
         setState({
           status: 'error',
           stories: [],
+          pendingWords: [],
           error: error.status === 429
             ? tk('Has creado muchas historias en poco tiempo. Prueba de nuevo en un rato.')
             : tk('No se pudieron cargar las historias. Revisa tu conexión e inténtalo otra vez.')
         });
       });
     return () => controller.abort();
-  }, [lang, priorityWords, request, words]);
+  }, [lang, newWords, priorityWords, request, words]);
 
   const story = state.stories[index];
   const segments = useMemo(() => (story ? parseStory(story.text, words) : []), [story, words]);
@@ -63,7 +74,7 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
   const finished = state.status === 'ready' && index >= state.stories.length;
 
   function restart() {
-    setState({ status: 'loading', stories: [], error: '' });
+    setState({ status: 'loading', stories: [], pendingWords: [], error: '' });
     setRequest((value) => value + 1);
     setIndex(0);
     setAnswers({});
@@ -117,6 +128,13 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
           <p className="text-sm text-slate-300">{t('Todavía no hay historias con tus palabras. Prueba de nuevo en un rato.')}</p>
           <button type="button" onClick={restart} className={gameButton}>{t('Reintentar')}</button>
         </section>
+      )}
+
+      {/* Palabras que aún no tienen historia: el servidor las está escribiendo. */}
+      {state.status === 'ready' && state.pendingWords.length > 0 && (index === 0 || finished) && (
+        <p className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-center text-xs text-sky-100">
+          {t('✍️ Escribiendo historias con {words}: saldrán en tu próxima partida.', { words: state.pendingWords.join(', ') })}
+        </p>
       )}
 
       {finished && state.stories.length > 0 && (

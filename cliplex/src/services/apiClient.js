@@ -346,18 +346,25 @@ export async function fetchFlashcardContent({ word, lang, signal }) {
  * Historias de "Completa la historia" con palabras de la bóveda: { id, title, text, words }.
  * En `text`, cada palabra de la historia va marcada como [[palabra]].
  */
-export async function fetchStories({ lang, words, priorityWords = [], signal }) {
+/**
+ * Historias para "Completa la historia". Devuelve { stories, pendingWords }: `pendingWords` son
+ * palabras de la bóveda que todavía no tienen historia y el servidor está escribiendo.
+ */
+export async function fetchStories({ lang, words, priorityWords = [], newWords = [], signal }) {
   const res = await fetch(`${API_BASE_URL}/api/stories`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ lang, words, priorityWords }),
+    body: JSON.stringify({ lang, words, priorityWords, newWords }),
     signal
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !Array.isArray(data?.stories)) {
     throw Object.assign(new Error(data?.error || `Error HTTP ${res.status}`), { status: res.status });
   }
-  return data.stories.filter((story) => typeof story?.text === 'string' && Array.isArray(story.words));
+  return {
+    stories: data.stories.filter((story) => typeof story?.text === 'string' && Array.isArray(story.words)),
+    pendingWords: (Array.isArray(data.pendingWords) ? data.pendingWords : []).filter((word) => typeof word === 'string')
+  };
 }
 
 export async function lookupWord({ word, targetLang, uiLang, sentenceContext = '' }) {

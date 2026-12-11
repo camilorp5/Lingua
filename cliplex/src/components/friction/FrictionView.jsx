@@ -2,6 +2,7 @@ import { useState } from 'react';
 import WordSearchGame from './games/WordSearchGame.jsx';
 import CrosswordGame from './games/CrosswordGame.jsx';
 import HangmanGame from './games/HangmanGame.jsx';
+import WordDecodeGame from './games/WordDecodeGame.jsx';
 import MemoryGame from './games/MemoryGame.jsx';
 import DictationGame from './games/DictationGame.jsx';
 import SentenceGame from './games/SentenceGame.jsx';
@@ -12,6 +13,7 @@ import SentenceWriteGame from './games/SentenceWriteGame.jsx';
 import { isBuilderWord } from '../../utils/games/wordBuilder.js';
 import { isSingleWord, pickGameEntries } from '../../utils/games/gameWords.js';
 import { isGoodSentence } from '../../utils/games/miniGames.js';
+import { isDecodeWord } from '../../utils/games/wordDecode.js';
 import { t, tk } from '../../i18n/index.js';
 
 // Juegos de Fricción. Todos usan las palabras de la bóveda del idioma (rojas y amarillas
@@ -47,6 +49,11 @@ const GAMES = [
     id: 'wordsearch', icon: '🔤', title: tk('Sopa de letras'), skill: tk('Reconocimiento · ortografía'),
     description: tk('Encuentra cada palabra a partir de su significado.'),
     min: 3, count: 8, filter: (item) => isSingleWord(item.word) && [...item.word].length >= 3, component: WordSearchGame
+  },
+  {
+    id: 'decode', icon: '🧩', title: tk('Descifra la palabra'), skill: tk('Lógica · ortografía'),
+    description: tk('Adivina tu palabra en 5 intentos: verde si la letra está en su sitio, amarilla si está en otra posición.'),
+    min: 1, count: 5, filter: (item) => isDecodeWord(item.word), component: WordDecodeGame
   },
   {
     id: 'hangman', icon: '🪢', title: tk('Ahorcado'), skill: tk('Recuperación · ortografía'),

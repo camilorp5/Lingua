@@ -406,7 +406,8 @@ export default function App() {
   // a salir en un par de videos.
   const { recordChallenge } = progress;
   const handleChallengeAnswered = useCallback((challenge, correct, clipIndex) => {
-    recordChallenge(correct);
+    // Cada categoría de reto (selección múltiple, traducción, parejas, dictado) cuenta aparte en Estadísticas.
+    recordChallenge(correct, `feed:${challenge.category || 'choice'}`);
     if (!correct) setMixedClips((current) => bringWordCloser(current, challenge.word, clipIndex, 2));
   }, [recordChallenge]);
 
@@ -584,6 +585,8 @@ export default function App() {
               hideKeyword={learningSettings.hideKeyword}
               onChallengeAnswered={handleChallengeAnswered}
               onPlayWordAudio={(word, language) => playWordAudio(word, language || targetLang)}
+              onPlaySentenceAudio={(sentence, language, speed) => playClipAudio(sentence, language || targetLang, speed ?? 0.9)}
+              wordStatuses={wordStatuses}
               onClipWatched={handleClipWatched}
               onGoToVault={() => setActiveTab('vault')}
             />
@@ -655,6 +658,11 @@ export default function App() {
           {activeTab === 'profile' && (
             <ProfileView
               progress={progress}
+              statsData={{
+                vaults,
+                // Resultados de la evaluación semanal de cada idioma con palabras guardadas.
+                evaluationLanguages: Object.fromEntries(Object.keys(vaults).map((language) => [language, evaluation.getLanguageData(language)]))
+              }}
               settings={profileSettings}
               onUpdate={handleProfileSettingsUpdate}
               onOpenImport={() => handleSelectTab('import')}
