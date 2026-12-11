@@ -153,6 +153,8 @@ export default {
   "Has revisado muchas frases seguidas. Espera un poco y vuelve a intentarlo.": "Du hast viele Sätze hintereinander geprüft. Warte kurz und versuche es erneut.",
   "Hasta {count} minutos": "Bis zu {count} Minuten",
   "Hay que corregirla": "Muss korrigiert werden",
+  "Actualizando Lingua…": "Lingua wird aktualisiert …",
+  "La app se reiniciará con la nueva versión.": "Die App startet mit der neuen Version neu.",
   "Hay una nueva versión de Lingua.": "Es gibt eine neue Version von Lingua.",
   "Historia {n} de {total}": "Geschichte {n} von {total}",
   "Historias cortas con tus palabras: escribe las que faltan.": "Kurze Geschichten mit deinen Wörtern: Schreibe die fehlenden.",
