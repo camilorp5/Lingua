@@ -293,7 +293,7 @@ Rules:
 - Return exactly ${lines.length} translations, in the same order: translation N corresponds to line N. Never merge, split, skip or reorder lines.
 - The lines are consecutive fragments of the same speech and a sentence may continue on the next line. Use the other lines as context, but translate only the words of each line, so that reading the translations in order gives the full meaning.
 - Natural, everyday ${toName}, faithful to the meaning. Keep it about as short as the original.
-- Subtitles may be automatic and contain errors: translate the most likely intended meaning. Keep names, and sound tags such as [Music], untranslated or adapted naturally.
+- Subtitles may be automatic and contain errors: translate the most likely intended meaning. Keep names untranslated or adapted naturally. Never add sound tags such as [Music].
 - No notes, no numbering, no quotes, no text in ${fromName}.
 
 Lines:

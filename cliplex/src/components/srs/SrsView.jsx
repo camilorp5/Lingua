@@ -12,11 +12,27 @@ function pickRandomKey(words, excludeKey) {
   return getWordKey(candidates[Math.floor(Math.random() * candidates.length)]);
 }
 
+// Imagen de referencia de la palabra: se ve en las dos caras para ayudar a recordarla.
+function CardImage({ image, borderClass }) {
+  if (!image) return null;
+  return (
+    <img
+      src={image.src}
+      alt=""
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={(event) => { event.currentTarget.style.display = 'none'; }}
+      className={`aspect-square h-[clamp(2.5rem,18cqh,8rem)] shrink-0 rounded-xl border object-cover ${borderClass}`}
+    />
+  );
+}
+
 function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry, image }) {
   const faceClass = 'srs-face absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-3xl border p-6 text-center [backface-visibility:hidden]';
 
+  // Alto +30 % respecto al original (8.5rem, 38cqh, 20rem); el ancho no cambia.
   return (
-    <div className="relative h-[clamp(8.5rem,38cqh,20rem)] w-full shrink-0 [perspective:1200px]">
+    <div className="relative h-[clamp(11.05rem,49.4cqh,26rem)] w-full shrink-0 [perspective:1200px]">
       <button
         type="button"
         onClick={onFlip}
@@ -27,21 +43,13 @@ function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry, image }
         }`}
       >
         <div className={`${faceClass} border-amber-500/30 bg-gradient-to-br from-slate-900 to-slate-950`}>
+          <CardImage image={image} borderClass="border-amber-500/30" />
           <span className="text-[10px] font-bold uppercase tracking-widest text-amber-400">{t('Palabra')}</span>
           <p className="break-words text-[clamp(1.5rem,5cqh,1.875rem)] font-black text-white">{content.front}</p>
           <span className="text-[11px] text-slate-500">{t('Toca para ver el significado')}</span>
         </div>
         <div className={`${faceClass} border-indigo-500/30 bg-gradient-to-br from-indigo-950 to-slate-950 [transform:rotateY(180deg)]`}>
-          {image && (
-            <img
-              src={image.src}
-              alt=""
-              loading="lazy"
-              referrerPolicy="no-referrer"
-              onError={(event) => { event.currentTarget.style.display = 'none'; }}
-              className="aspect-square h-[clamp(2.5rem,10cqh,4.5rem)] shrink-0 rounded-xl border border-indigo-500/30 object-cover"
-            />
-          )}
+          <CardImage image={image} borderClass="border-indigo-500/30" />
           <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300">{t('Significado')}</span>
           <p className={`break-words text-lg font-bold ${content.meaning ? 'text-white' : 'italic text-slate-500'}`}>
             {content.meaning || {

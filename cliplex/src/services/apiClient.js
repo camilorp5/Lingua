@@ -288,7 +288,8 @@ export function fetchLineTranslations({ lines, from, to }) {
       if (!Array.isArray(data?.translations) || data.translations.length !== lines.length) {
         throw new Error(t('Respuesta de traducción inválida.'));
       }
-      return data.translations;
+      // Las traducciones guardadas antes pueden traer anotaciones como "[Music]": se limpian aquí.
+      return data.translations.map((line) => (typeof line === 'string' ? cleanTranscriptText(line) : line));
     })();
     lineTranslationRequests.set(key, request);
     // Si falla no se recuerda, para poder reintentar.
