@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.js';
 export default function SubtitleBar({
   clip,
   keyword,
@@ -54,7 +55,7 @@ export default function SubtitleBar({
           {Array.from({ length: clipCount }, (_, index) => (
             <span
               key={index}
-              aria-label={`Clip ${index + 1}`}
+              aria-label={t('Clip {n}', { n: index + 1 })}
               className={`h-2 rounded-full ${clipIndex === index ? 'w-6 bg-amber-400' : 'w-2 bg-slate-700'}`}
             />
           ))}
@@ -64,7 +65,7 @@ export default function SubtitleBar({
           onClick={onNextClip}
           className="text-xs font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1 rounded-full hover:bg-amber-400 hover:text-slate-950"
         >
-          Siguiente ➔
+          {t('Siguiente')} ➔
         </button>
       </div>
     </div>

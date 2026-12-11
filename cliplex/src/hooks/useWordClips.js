@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { getClips } from '../services/apiClient.js';
 import { moveSeenToEnd } from '../utils/recentlyWatched.js';
 import { getReelClipKey } from '../utils/reelClipKey.js';
+import { t } from '../i18n/index.js';
 
 export const SAMPLE_DATABASE = {
   en: [
@@ -450,7 +451,7 @@ export default function useWordClips(
       // Los vistos recientemente, al final (sin descartarlos).
       const orderedClips = getSeenAt ? moveSeenToEnd(playableClips, getSeenAt(), getReelClipKey) : playableClips;
       if (playableClips.length === 0) {
-        throw new Error(`No se encontraron videos reproducibles para "${word}".`);
+        throw new Error(t('No se encontraron videos reproducibles para «{word}».', { word }));
       }
 
       setWordList((current) => current.map((item) => (

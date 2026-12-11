@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import GameShell, { GameOver, gameSecondaryButton } from './GameShell.jsx';
 import { createRandom, getClue } from '../../../utils/games/gameWords.js';
 import { findPlacementForSelection, generateWordSearch, getLineCells } from '../../../utils/games/wordSearch.js';
+import { t } from '../../../i18n/index.js';
 
 const FOUND_COLORS = ['bg-emerald-500/70', 'bg-sky-500/70', 'bg-fuchsia-500/70', 'bg-orange-500/70', 'bg-lime-500/70', 'bg-rose-500/70', 'bg-cyan-500/70', 'bg-violet-500/70'];
 
@@ -48,12 +49,12 @@ export default function WordSearchGame({ entries, onResult, onBack, onPlayWord }
       onPlayWord?.(placement.word);
       onResult?.(placement.key, true);
     } else {
-      setFlash(line ? '❌ Ahí no hay ninguna palabra' : 'Marca una línea recta (también en diagonal)');
+      setFlash(line ? `❌ ${t('Ahí no hay ninguna palabra')}` : t('Marca una línea recta (también en diagonal)'));
     }
   }
 
   return (
-    <GameShell icon="🔤" title="Sopa de letras" subtitle={`${found.length}/${puzzle.placements.length} encontradas`} onBack={onBack} onRestart={restart}>
+    <GameShell icon="🔤" title={t('Sopa de letras')} subtitle={t('{found}/{total} encontradas', { found: found.length, total: puzzle.placements.length })} onBack={onBack} onRestart={restart}>
       <div
         className="grid select-none gap-[2px] rounded-xl border border-slate-800 bg-slate-900 p-1.5"
         style={{ gridTemplateColumns: `repeat(${puzzle.size}, minmax(0, 1fr))` }}
@@ -76,17 +77,17 @@ export default function WordSearchGame({ entries, onResult, onBack, onPlayWord }
         }))}
       </div>
       <p className="min-h-5 text-center text-xs font-bold text-slate-300" aria-live="polite">
-        {start ? 'Ahora toca la última letra de la palabra' : flash || 'Toca la primera letra y luego la última'}
+        {start ? t('Ahora toca la última letra de la palabra') : flash || t('Toca la primera letra y luego la última')}
       </p>
 
       {done ? (
-        <GameOver title="¡Sopa completa!" detail={`Encontraste las ${found.length} palabras.`} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('¡Sopa completa!')} detail={t('Encontraste las {count} palabras.', { count: found.length })} onRestart={restart} onBack={onBack} />
       ) : (
         <section className="flex flex-col gap-2 rounded-2xl border border-slate-800 bg-slate-900 p-3">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-black text-white">{showWords ? 'Palabras' : 'Pistas'}</h3>
+            <h3 className="text-sm font-black text-white">{showWords ? t('Palabras') : t('Pistas')}</h3>
             <button type="button" onClick={() => setShowWords((value) => !value)} className={gameSecondaryButton}>
-              {showWords ? 'Solo pistas (difícil)' : 'Ver palabras (fácil)'}
+              {showWords ? t('Solo pistas (difícil)') : t('Ver palabras (fácil)')}
             </button>
           </div>
           <ol className="flex flex-col gap-1.5">

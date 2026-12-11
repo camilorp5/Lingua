@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { STARTER_WORDS, getMissingStarterWords } from '../config/starterWords.js';
+import { tk } from '../i18n/index.js';
 
 const STORAGE_KEY = 'clipLex_vaults_by_profile';
 const LANGUAGE_STORAGE_KEY = 'clipLex_vault_by_language';
@@ -70,7 +71,7 @@ function readVaultsByProfile(migrationProfileId) {
     };
   } catch (error) {
     console.error('Could not read the saved vault:', error);
-    return { vaultsByProfile: {}, error: 'Could not load the saved vocabulary from this browser.' };
+    return { vaultsByProfile: {}, error: tk('No se pudo cargar tu bóveda de este navegador.') };
   }
 }
 
@@ -99,7 +100,7 @@ export default function useVault(profileId, migrationProfileId = profileId) {
       if (active) setStorageError('');
     }).catch((error) => {
       console.error('Could not save the vocabulary vault:', error);
-      if (active) setStorageError('Could not save changes to the vocabulary vault.');
+      if (active) setStorageError(tk('No se pudieron guardar los cambios de tu bóveda.'));
     });
     return () => {
       active = false;

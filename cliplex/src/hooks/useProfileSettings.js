@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { LANGUAGES } from '../config/languages.js';
 import { CHALLENGE_FREQUENCIES, DEFAULT_CHALLENGE_EVERY } from '../utils/feedMix.js';
 import { DAILY_GOALS, DEFAULT_DAILY_GOAL } from '../utils/dailyProgress.js';
+import { tk } from '../i18n/index.js';
 
 // Un único perfil por dispositivo, sin pantalla de inicio de sesión: el dispositivo ES el perfil.
 // Sus datos (bóveda, repasos, evaluaciones…) viven en el localStorage de este navegador o de la
@@ -86,7 +87,7 @@ function readDeviceProfile() {
     return {
       profile: { id: createDeviceId(), name: 'Este dispositivo', settings: DEFAULT_SETTINGS },
       otherProfiles: [],
-      storageError: 'Could not load your data from this browser.'
+      storageError: tk('No se pudieron cargar tus datos de este navegador.')
     };
   }
 }
@@ -106,7 +107,7 @@ export default function useProfileSettings() {
       if (active) setStorageError('');
     }).catch((error) => {
       console.error('Could not save profile data:', error);
-      if (active) setStorageError('Could not save your settings in this browser.');
+      if (active) setStorageError(tk('No se pudieron guardar tus ajustes en este navegador.'));
     });
     return () => {
       active = false;

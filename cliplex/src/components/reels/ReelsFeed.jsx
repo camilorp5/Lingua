@@ -4,6 +4,7 @@ import ChallengeCard from './ChallengeCard.jsx';
 import { buildFeedItems, isChallengeAnswerCorrect } from '../../utils/feedMix.js';
 import { shouldSaveData } from '../../utils/dataSaver.js';
 import { getReelClipKey } from '../../utils/reelClipKey.js';
+import { t } from '../../i18n/index.js';
 
 // Reproductores de YouTube: el de la tarjeta activa y, precargado, el de la siguiente (así al
 // deslizar el video arranca al instante). Se crean cuando el scroll se detiene en una tarjeta:
@@ -126,7 +127,7 @@ export default function ReelsFeed({
   if (isLoading && clips.length === 0) {
     return (
       <div className="w-full h-full flex items-center justify-center bg-black text-amber-300 text-sm font-semibold">
-        Buscando Reels reales en YouTube...
+        {t('Buscando videos reales en YouTube…')}
       </div>
     );
   }
@@ -135,11 +136,11 @@ export default function ReelsFeed({
     return (
       <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-black text-slate-400 p-6 text-center">
         <span className="text-4xl">🎬</span>
-        <p className="text-sm font-semibold text-slate-200">Todavía no hay videos en tu feed</p>
-        <p className="max-w-xs text-xs">Elige palabras en tu bóveda y pulsa «Ver videos» para ver cómo las usan los nativos.</p>
+        <p className="text-sm font-semibold text-slate-200">{t('Todavía no hay videos en tu feed')}</p>
+        <p className="max-w-xs text-xs">{t('Añade palabras a tu bóveda: sus videos aparecerán aquí para ver cómo las usan los nativos.')}</p>
         {onGoToVault && (
           <button type="button" onClick={onGoToVault} className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-black">
-            📦 Ir a la bóveda
+            📦 {t('Ir a la bóveda')}
           </button>
         )}
       </div>

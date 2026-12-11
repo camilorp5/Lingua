@@ -1,6 +1,8 @@
 // Utilidades comunes de los juegos de Fricción (sopa de letras, crucigrama, ahorcado…).
 // Funciones puras, probadas en server/tests/games.test.js.
 import { getCardContent, getWordKey } from '../flashcards.js';
+import { t } from '../../i18n/index.js';
+import { hideWordInText } from './hideWord.js';
 
 /** Aleatorio reproducible a partir de un número (para pruebas y partidas repetibles). */
 export function createRandom(seed = Date.now()) {
@@ -81,12 +83,16 @@ export function pickGameEntries(vaultWords, { count = 8, statuses = {}, random =
     .map(({ item }) => item);
 }
 
-/** Pista de una palabra: su significado o, si no lo tiene, la frase de ejemplo tapada. */
+/**
+ * Pista de una palabra: su significado (con la palabra tapada) o, si no lo tiene, la frase de
+ * ejemplo con hueco. Nunca contiene la palabra.
+ */
 export function getClue(entry) {
-  if (entry.meaning) return entry.meaning;
+  const meaning = hideWordInText(entry.meaning, entry.word);
+  if (meaning) return meaning;
   const blank = blankWordInSentence(entry.example, entry.word);
   if (blank) return blank;
-  return `${[...entry.word].length} letras`;
+  return t('{count} letras', { count: [...entry.word].length });
 }
 
 function escapeRegExp(value) {

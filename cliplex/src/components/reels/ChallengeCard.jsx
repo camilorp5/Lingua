@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
 import { OPTION_LETTERS } from '../../utils/weeklyEvaluation.js';
 import { isChallengeAnswerCorrect } from '../../utils/feedMix.js';
+import { t, tk } from '../../i18n/index.js';
 
 const TITLES = {
-  cloze: { icon: '🧩', title: 'Completa lo que escuchaste', hint: '¿Qué palabra falta en la frase del video?' },
-  meaning: { icon: '💡', title: '¿Qué significa?', hint: 'Elige el significado correcto.' },
-  listening: { icon: '🎧', title: '¿Qué palabra oíste?', hint: 'Escucha y elige la palabra.' }
+  cloze: { icon: '🧩', title: tk('Completa lo que escuchaste'), hint: tk('¿Qué palabra falta en la frase del video?') },
+  meaning: { icon: '💡', title: tk('¿Qué significa?'), hint: tk('Elige el significado correcto.') },
+  listening: { icon: '🎧', title: tk('¿Qué palabra oíste?'), hint: tk('Escucha y elige la palabra.') }
 };
 
 /**
@@ -31,8 +32,8 @@ export default function ChallengeCard({ challenge, isActive, answer, onAnswer, o
         <header className="flex items-center gap-3">
           <span className="text-3xl">{meta.icon}</span>
           <div>
-            <p className="text-[10px] font-black uppercase tracking-widest text-indigo-300">Reto rápido</p>
-            <h2 className="text-lg font-black text-white">{meta.title}</h2>
+            <p className="text-[10px] font-black uppercase tracking-widest text-indigo-300">{t('Reto rápido')}</p>
+            <h2 className="text-lg font-black text-white">{t(meta.title)}</h2>
           </div>
         </header>
 
@@ -49,12 +50,12 @@ export default function ChallengeCard({ challenge, isActive, answer, onAnswer, o
             type="button"
             onClick={() => onPlayWord?.(challenge.word, challenge.lang)}
             className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-amber-400 text-3xl text-black shadow-lg active:scale-95"
-            aria-label="Escuchar la palabra otra vez"
+            aria-label={t('Escuchar la palabra otra vez')}
           >
             🔊
           </button>
         )}
-        <p className="text-center text-xs text-slate-400">{meta.hint}</p>
+        <p className="text-center text-xs text-slate-400">{t(meta.hint)}</p>
 
         <div className="flex flex-col gap-2">
           {challenge.options.map((option, index) => {
@@ -82,8 +83,8 @@ export default function ChallengeCard({ challenge, isActive, answer, onAnswer, o
         {answered && (
           <div className={`rounded-xl p-3 text-center text-sm font-bold ${correct ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'}`}>
             {correct
-              ? '✅ ¡Bien! Recordarlo así es lo que lo fija.'
-              : `❌ Era “${challenge.answer}”. Verás “${challenge.word}” otra vez muy pronto.`}
+              ? `✅ ${t('¡Bien! Recordarlo así es lo que lo fija.')}`
+              : `❌ ${t('Era «{answer}». Verás «{word}» otra vez muy pronto.', { answer: challenge.answer, word: challenge.word })}`}
           </div>
         )}
         <button
@@ -91,7 +92,7 @@ export default function ChallengeCard({ challenge, isActive, answer, onAnswer, o
           onClick={onContinue}
           className="rounded-xl border border-slate-700 py-2.5 text-xs font-bold text-slate-300 hover:bg-slate-800"
         >
-          {answered ? 'Seguir viendo ↓' : 'Saltar reto ↓'}
+          {answered ? t('Seguir viendo ↓') : t('Saltar reto ↓')}
         </button>
       </section>
     </div>

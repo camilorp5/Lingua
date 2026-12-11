@@ -6,6 +6,7 @@ import useFitMode from '../../hooks/useFitMode.js';
 import { useLineTranslations, useSubtitleTranslationToggle } from '../../hooks/useSubtitleTranslation.js';
 import { shouldSaveData } from '../../utils/dataSaver.js';
 import { getReelClipKey } from '../../utils/reelClipKey.js';
+import { t } from '../../i18n/index.js';
 
 // Margen para resaltar la línea un poco antes de que se escuche (el reloj del iframe llega con retraso).
 const LINE_LEAD_SEC = 0.2;
@@ -342,7 +343,7 @@ export default function ReelCard({
 
   const handleRemove = () => {
     const confirmed = window.confirm(
-      '¿Eliminar este video para todos? No volverá a aparecer en ningún dispositivo.'
+      t('¿Eliminar este video para todos? No volverá a aparecer en ningún dispositivo.')
     );
     if (!confirmed) return;
     pausePlayer();
@@ -500,10 +501,10 @@ export default function ReelCard({
       ) : (
         <div className="w-full h-full flex flex-col items-center justify-center bg-slate-950 text-slate-400 px-6 text-center">
           <p className="text-sm font-semibold text-amber-300">
-            No se encontró un video real para este clip
+            {t('No se encontró un video real para este clip')}
           </p>
           <p className="text-xs text-slate-500 mt-1">
-            Revisa los logs de tu terminal de backend para ver qué devolvió YouTube.
+            {t('Prueba con el siguiente video.')}
           </p>
         </div>
       )}
@@ -529,9 +530,9 @@ export default function ReelCard({
                 className={`text-[10px] font-bold px-2 py-0.5 rounded transition-colors ${
                   fitMode === 'height' ? 'bg-amber-400 text-black' : 'text-slate-300'
                 }`}
-                title="Ajustar al alto (recorta los lados)"
+                title={t('Ajustar al alto (recorta los lados)')}
               >
-                Alto
+                {t('Alto')}
               </button>
               <button
                 type="button"
@@ -539,9 +540,9 @@ export default function ReelCard({
                 className={`text-[10px] font-bold px-2 py-0.5 rounded transition-colors ${
                   fitMode === 'width' ? 'bg-amber-400 text-black' : 'text-slate-300'
                 }`}
-                title="Ajustar al ancho (sin recortar)"
+                title={t('Ajustar al ancho (sin recortar)')}
               >
-                Ancho
+                {t('Ancho')}
               </button>
             </div>
 
@@ -551,12 +552,12 @@ export default function ReelCard({
                 type="button"
                 onClick={() => setTranslateSubtitles(!translateSubtitles)}
                 aria-pressed={translateSubtitles}
-                title={translateSubtitles ? 'Ocultar la traducción de los subtítulos' : 'Mostrar la traducción bajo los subtítulos'}
+                title={translateSubtitles ? t('Ocultar la traducción de los subtítulos') : t('Mostrar la traducción bajo los subtítulos')}
                 className={`rounded-lg border border-white/10 px-2 py-1 text-[10px] font-bold backdrop-blur-md transition-colors ${
                   translateSubtitles ? 'bg-amber-400 text-black' : 'bg-black/70 text-slate-300'
                 }`}
               >
-                文A Traducir
+                文A {t('Traducir')}
               </button>
             )}
 

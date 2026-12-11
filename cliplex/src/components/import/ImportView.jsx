@@ -1,3 +1,4 @@
+import { t } from '../../i18n/index.js';
 export default function ImportView({ translations, importUrl, onUrlChange, onImport, isLoading, lesson, error }) {
   return (
     <div className="app-view w-full h-full p-4 overflow-y-auto flex flex-col gap-4 bg-slate-950">
@@ -25,7 +26,7 @@ export default function ImportView({ translations, importUrl, onUrlChange, onImp
       </section>
       {lesson && (
         <article className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
-          <span className="text-[10px] font-bold text-amber-400 uppercase">Lección generada</span>
+          <span className="text-[10px] font-bold text-amber-400 uppercase">{t('Lección generada')}</span>
           {lesson.ytId && (
             <div className="w-full aspect-video rounded-xl overflow-hidden border border-slate-800">
               <iframe
@@ -37,7 +38,7 @@ export default function ImportView({ translations, importUrl, onUrlChange, onImp
             </div>
           )}
           <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-            <p className="text-xs font-bold text-amber-300">Palabra clave: {lesson.keyword}</p>
+            <p className="text-xs font-bold text-amber-300">{t('Palabra clave:')} {lesson.keyword}</p>
             <p className="text-sm font-semibold text-white mt-1">{lesson.targetSentence}</p>
             <p className="text-xs text-slate-400 italic mt-1">{lesson.translation}</p>
             {lesson.slangNote && <p className="text-xs text-slate-400 mt-2">{lesson.slangNote}</p>}

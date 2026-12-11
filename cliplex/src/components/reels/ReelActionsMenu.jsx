@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { hasReportedSubtitles, rememberReportedSubtitles } from '../../utils/reportedSubtitles.js';
+import { t } from '../../i18n/index.js';
 
 const FEEDBACK_MS = 3500;
 
@@ -52,11 +53,11 @@ export default function ReelActionsMenu({ videoId, youtubeUrl, isActive, canRepo
       await onReportSubtitles();
       rememberReportedSubtitles(videoId);
       setReportState('sent');
-      setFeedback({ type: 'ok', text: 'Gracias. Revisaremos los subtítulos de este video.' });
+      setFeedback({ type: 'ok', text: t('Gracias. Revisaremos los subtítulos de este video.') });
     } catch (error) {
       console.error('Could not report subtitles:', error);
       setReportState('idle');
-      setFeedback({ type: 'error', text: 'No se pudo enviar el reporte. Inténtalo de nuevo.' });
+      setFeedback({ type: 'error', text: t('No se pudo enviar el reporte. Inténtalo de nuevo.') });
     }
   }
 
@@ -65,10 +66,10 @@ export default function ReelActionsMenu({ videoId, youtubeUrl, isActive, canRepo
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        aria-label="Más opciones del video"
+        aria-label={t('Más opciones del video')}
         aria-haspopup="menu"
         aria-expanded={isOpen}
-        title="Más opciones"
+        title={t('Más opciones')}
         className={`flex h-[clamp(1.75rem,5cqh,2.25rem)] w-[clamp(1.75rem,5cqh,2.25rem)] items-center justify-center rounded-full border border-white/10 text-white backdrop-blur-md transition-colors ${
           isOpen ? 'bg-amber-400 text-black' : 'bg-black/70 hover:bg-black/90'
         }`}
@@ -99,7 +100,7 @@ export default function ReelActionsMenu({ videoId, youtubeUrl, isActive, canRepo
             <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4 shrink-0 fill-red-500">
               <path d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12a26 26 0 0 0 .4 4.8 2.5 2.5 0 0 0 1.8 1.8C5.8 19 12 19 12 19s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8A26 26 0 0 0 22 12a26 26 0 0 0-.4-4.8ZM10 15V9l5.2 3L10 15Z" />
             </svg>
-            Abrir en YouTube
+            {t('Abrir en YouTube')}
           </a>
 
           {onReportSubtitles && canReport && (
@@ -114,7 +115,7 @@ export default function ReelActionsMenu({ videoId, youtubeUrl, isActive, canRepo
                 <rect x="3" y="5" width="18" height="14" rx="2" />
                 <path d="M7 11h4M13 11h4M7 15h6" />
               </svg>
-              {reportState === 'sent' ? 'Subtítulos reportados ✓' : reportState === 'sending' ? 'Enviando…' : 'Reportar subtítulos'}
+              {reportState === 'sent' ? t('Subtítulos reportados ✓') : reportState === 'sending' ? t('Enviando…') : t('Reportar subtítulos')}
             </button>
           )}
 
@@ -131,7 +132,7 @@ export default function ReelActionsMenu({ videoId, youtubeUrl, isActive, canRepo
               <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4 shrink-0 fill-none stroke-current" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
               </svg>
-              Eliminar video
+              {t('Eliminar video')}
             </button>
           )}
         </div>

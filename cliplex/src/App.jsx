@@ -17,6 +17,7 @@ import useCardGeneration from './hooks/useCardGeneration.js';
 import { needsGeneratedContent } from './utils/flashcards.js';
 import useProfileSettings from './hooks/useProfileSettings.js';
 import useLastSession, { readLastSession } from './hooks/useLastSession.js';
+import { setUiLanguage, t } from './i18n/index.js';
 import useWordClips from './hooks/useWordClips.js';
 import useWeeklyEvaluation from './hooks/useWeeklyEvaluation.js';
 import { limitClipsForStatus, sortByFeedPriority } from './utils/weeklyEvaluation.js';
@@ -62,6 +63,8 @@ export default function App() {
   const [lastSession] = useState(readLastSession);
   const [clipRemovalError, setClipRemovalError] = useState('');
   const [uiLang, setUiLang] = useState(lastSession.uiLang);
+  // Idioma de la interfaz: se fija antes de pintar, así todos los textos (t()) salen en él.
+  setUiLanguage(uiLang);
   // El idioma de la última vez, si sigue marcado en "Idiomas en aprendizaje".
   const [targetLang, setTargetLang] = useState(() => (
     profileSettings.learningLanguages.includes(lastSession.targetLang)
@@ -308,7 +311,7 @@ export default function App() {
             queue.retryLater = [...(queue.retryLater || []), word];
           } else {
             queue.failed.push(word);
-            setVaultSearchError(`Sin videos para: ${queue.failed.join(', ')}.`);
+            setVaultSearchError(t('Sin videos para: {words}.', { words: queue.failed.join(', ') }));
           }
         }
         processed += 1;
@@ -431,7 +434,7 @@ export default function App() {
       await blockClip({ profileId: activeProfileId, word, targetLang: language, videoId: clip.videoId });
     } catch (error) {
       console.error('Could not remove the clip on the server:', error);
-      setClipRemovalError('El video se ocultó en este dispositivo, pero no se pudo eliminar para los demás. Se reintentará al volver a abrir la app.');
+      setClipRemovalError(t('El video se ocultó en este dispositivo, pero no se pudo eliminar para los demás. Se reintentará al volver a abrir la app.'));
     }
   }
 
@@ -505,7 +508,8 @@ export default function App() {
     }
   }
 
-  const notice = clipRemovalError || vaultSearchError || clipsError || storageError || profileStorageError || evaluation.storageError;
+  // Los avisos guardados como texto en español se traducen al mostrarlos.
+  const notice = t(clipRemovalError || vaultSearchError || clipsError || storageError || profileStorageError || evaluation.storageError || '');
   // Los avisos se ocultan solos al rato (se pueden cerrar antes con ✕).
   useEffect(() => {
     if (!notice) return undefined;
@@ -538,12 +542,12 @@ export default function App() {
           {notice && notice !== dismissedNotice && (
             <div role="alert" className="absolute top-2 left-2 right-2 z-40 flex items-start gap-2 rounded-xl bg-rose-950/90 p-2 text-[11px] text-rose-200">
               <p className="flex-1">{notice}</p>
-              <button type="button" onClick={() => setDismissedNotice(notice)} aria-label="Cerrar aviso" className="shrink-0 px-1 font-bold text-rose-300">✕</button>
+              <button type="button" onClick={() => setDismissedNotice(notice)} aria-label={t('Cerrar aviso')} className="shrink-0 px-1 font-bold text-rose-300">✕</button>
             </div>
           )}
           {activeTab === 'immersion' && feedLoadProgress && feedLoadProgress.total > 1 && (
             <p className="pointer-events-none absolute bottom-2 left-1/2 z-40 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[10px] font-bold text-slate-300 backdrop-blur">
-              Cargando palabras {feedLoadProgress.loaded}/{feedLoadProgress.total}…
+              {t('Cargando palabras {loaded}/{total}…', { loaded: feedLoadProgress.loaded, total: feedLoadProgress.total })}
             </p>
           )}
           {activeTab === 'immersion' && (
@@ -618,9 +622,8 @@ export default function App() {
               uiLang={uiLang}
               translations={translations}
               onAdd={addWordToVault}
-              onSearchAndMix={searchAndMixVaultClips}
-              isSearching={isSearchingVault}
               onRemove={(word) => removeWord(word.word, vaultLanguage)}
+              onGoToFeed={() => handleSelectTab('immersion')}
               wordStatuses={wordStatuses}
             />
           )}

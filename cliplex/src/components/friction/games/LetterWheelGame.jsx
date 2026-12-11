@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import GameShell, { GameOver, gameButton, gameSecondaryButton } from './GameShell.jsx';
-import { blankWordInSentence, createRandom } from '../../../utils/games/gameWords.js';
+import { createRandom, getClue } from '../../../utils/games/gameWords.js';
 import { buildLetterTiles, getTilePositions, gradeBuiltWord, toBuilderLetters } from '../../../utils/games/wordBuilder.js';
+import { t } from '../../../i18n/index.js';
 
 const ROUNDS = 5;
 // Zona sensible de cada letra (% del lado del círculo). Al deslizar es pequeña (el centro de la
@@ -31,7 +32,7 @@ export default function LetterWheelGame({ entries, lang, onResult, onBack, onPla
   const tiles = useMemo(() => (entry ? buildLetterTiles(entry.word, lang, createRandom(seed + round)) : []), [entry, lang, round, seed]);
   const positions = useMemo(() => getTilePositions(tiles.length), [tiles.length]);
   const target = entry ? toBuilderLetters(entry.word) : [];
-  const clue = entry ? (entry.meaning || blankWordInSentence(entry.example, entry.word) || `${target.length} letras`) : '';
+  const clue = entry ? getClue(entry) : '';
   const done = feedback === 'solved' || feedback === 'revealed';
 
   function updatePath(next) {
@@ -133,12 +134,12 @@ export default function LetterWheelGame({ entries, lang, onResult, onBack, onPla
   if (pointer && linePoints.length) linePoints.push(pointer);
 
   return (
-    <GameShell icon="🔗" title="Une las letras" subtitle={finished ? 'Partida terminada' : `Palabra ${round + 1} de ${rounds.length}`} onBack={onBack} onRestart={restart}>
+    <GameShell icon="🔗" title={t('Une las letras')} subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total}', { n: round + 1, total: rounds.length })} onBack={onBack} onRestart={restart}>
       {finished ? (
-        <GameOver title={`${solved} de ${rounds.length} palabras`} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('{score} de {total} palabras', { score: solved, total: rounds.length })} onRestart={restart} onBack={onBack} />
       ) : (
         <section className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
-          <p className="w-full text-sm text-slate-200"><span className="text-[10px] font-black uppercase tracking-wide text-indigo-300">Pista · </span>{clue}</p>
+          <p className="w-full text-sm text-slate-200"><span className="text-[10px] font-black uppercase tracking-wide text-indigo-300">{t('Pista')} · </span>{clue}</p>
 
           <div className={`flex flex-wrap justify-center gap-1 ${feedback === 'wrong' ? 'animate-[shake_0.4s]' : ''}`}>
             {target.map((_, index) => {
@@ -200,23 +201,23 @@ export default function LetterWheelGame({ entries, lang, onResult, onBack, onPla
           {done ? (
             <>
               <p className={`text-sm font-bold ${feedback === 'solved' ? 'text-emerald-300' : 'text-slate-300'}`}>
-                {feedback === 'solved' ? '✅ ¡Muy bien!' : 'La palabra era'} <span className="text-white">{entry.word}</span>
+                {feedback === 'solved' ? `✅ ${t('¡Muy bien!')}` : t('La palabra era')} <span className="text-white">{entry.word}</span>
               </p>
               <button type="button" onClick={next} className={`${gameButton} w-full`}>
-                {round + 1 < rounds.length ? 'Siguiente →' : 'Ver resultado'}
+                {round + 1 < rounds.length ? t('Siguiente →') : t('Ver resultado')}
               </button>
             </>
           ) : (
             <div className="flex w-full gap-2">
               <button type="button" onClick={() => updatePath(pathRef.current.slice(0, -1))} disabled={!path.length} className={gameSecondaryButton}>⌫</button>
               {attempts >= 1 && onPlayWord && (
-                <button type="button" onClick={() => onPlayWord(entry.word)} className={gameSecondaryButton}>🔊 Escuchar</button>
+                <button type="button" onClick={() => onPlayWord(entry.word)} className={gameSecondaryButton}>🔊 {t('Escuchar')}</button>
               )}
               <span className="flex-1" />
-              {attempts >= 3 && <button type="button" onClick={reveal} className={gameSecondaryButton}>Ver solución</button>}
+              {attempts >= 3 && <button type="button" onClick={reveal} className={gameSecondaryButton}>{t('Ver solución')}</button>}
             </div>
           )}
-          {!done && <p className="text-[11px] text-slate-500">Desliza el dedo de letra en letra (o tócalas). Vuelve a la anterior para deshacer.</p>}
+          {!done && <p className="text-[11px] text-slate-500">{t('Desliza el dedo de letra en letra (o tócalas). Vuelve a la anterior para deshacer.')}</p>}
         </section>
       )}
     </GameShell>

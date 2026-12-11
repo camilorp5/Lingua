@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import GameShell, { GameOver, gameButton } from './GameShell.jsx';
 import { createRandom, getClue } from '../../../utils/games/gameWords.js';
 import { ALPHABETS, HANGMAN_MAX_MISSES, getHangmanKeyboard, getHangmanState } from '../../../utils/games/miniGames.js';
+import { t } from '../../../i18n/index.js';
 
 const ROUNDS = 5;
 
@@ -45,14 +46,14 @@ export default function HangmanGame({ entries, lang, onResult, onBack, onPlayWor
   }
 
   return (
-    <GameShell icon="🪢" title="Ahorcado" subtitle={finished ? 'Partida terminada' : `Palabra ${round + 1} de ${words.length}`} onBack={onBack} onRestart={restart}>
+    <GameShell icon="🪢" title={t('Ahorcado')} subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total}', { n: round + 1, total: words.length })} onBack={onBack} onRestart={restart}>
       {finished ? (
-        <GameOver title={`${score} de ${words.length} adivinadas`} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('{score} de {total} adivinadas', { score, total: words.length })} onRestart={restart} onBack={onBack} />
       ) : (
         <>
           <section className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4 text-center">
             <p className="text-sm text-slate-300">{getClue(entry)}</p>
-            <p className="text-lg tracking-widest" aria-label={`Vidas: ${HANGMAN_MAX_MISSES - state.misses}`}>
+            <p className="text-lg tracking-widest" aria-label={t('Vidas: {lives}', { lives: HANGMAN_MAX_MISSES - state.misses })}>
               {Array.from({ length: HANGMAN_MAX_MISSES }, (_, index) => (index < HANGMAN_MAX_MISSES - state.misses ? '❤️' : '🖤')).join('')}
             </p>
             <p className="flex flex-wrap justify-center gap-1.5 text-2xl font-black text-amber-300">
@@ -63,10 +64,10 @@ export default function HangmanGame({ entries, lang, onResult, onBack, onPlayWor
             {(state.won || state.lost) && (
               <>
                 <p className={`text-sm font-bold ${state.won ? 'text-emerald-300' : 'text-rose-300'}`}>
-                  {state.won ? '✅ ¡La tienes!' : `❌ Era “${entry.word}”.`}
+                  {state.won ? `✅ ${t('¡La tienes!')}` : `❌ ${t('Era')} “${entry.word}”.`}
                 </p>
                 <button type="button" onClick={nextRound} className={gameButton}>
-                  {round + 1 < words.length ? 'Siguiente palabra →' : 'Ver resultado'}
+                  {round + 1 < words.length ? t('Siguiente palabra →') : t('Ver resultado')}
                 </button>
               </>
             )}

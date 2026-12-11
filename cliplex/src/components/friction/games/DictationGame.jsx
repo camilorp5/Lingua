@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import GameShell, { GameOver, gameButton } from './GameShell.jsx';
 import { gradeDictation } from '../../../utils/games/miniGames.js';
+import { t } from '../../../i18n/index.js';
 
 const ROUNDS = 8;
 
@@ -50,15 +51,15 @@ export default function DictationGame({ entries, onResult, onBack, onPlayWord })
   }
 
   return (
-    <GameShell icon="🎧" title="Dictado" subtitle={finished ? 'Partida terminada' : `Palabra ${round + 1} de ${words.length}`} onBack={onBack} onRestart={restart}>
+    <GameShell icon="🎧" title={t('Dictado')} subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total}', { n: round + 1, total: words.length })} onBack={onBack} onRestart={restart}>
       {finished ? (
-        <GameOver title={`${score} de ${words.length} bien escritas`} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('{score} de {total} bien escritas', { score, total: words.length })} onRestart={restart} onBack={onBack} />
       ) : (
         <form onSubmit={check} className="flex flex-col items-center gap-4 rounded-2xl border border-slate-800 bg-slate-900 p-5">
           <button
             type="button"
             onClick={() => onPlayWord?.(entry.word)}
-            aria-label="Escuchar otra vez"
+            aria-label={t('Escuchar otra vez')}
             className="flex h-20 w-20 items-center justify-center rounded-full bg-amber-400 text-3xl text-black shadow-lg active:scale-95"
           >
             🔊
@@ -68,7 +69,7 @@ export default function DictationGame({ entries, onResult, onBack, onPlayWord })
             value={answer}
             onChange={(event) => setAnswer(event.target.value)}
             disabled={Boolean(grade)}
-            placeholder="Escribe lo que oyes"
+            placeholder={t('Escribe lo que oyes')}
             autoComplete="off"
             autoCorrect="off"
             autoCapitalize="none"
@@ -78,16 +79,16 @@ export default function DictationGame({ entries, onResult, onBack, onPlayWord })
           {grade ? (
             <>
               <p className={`text-center text-sm font-bold ${grade === 'exact' ? 'text-emerald-300' : grade === 'accents' ? 'text-amber-300' : 'text-rose-300'}`}>
-                {grade === 'exact' && '✅ ¡Perfecto!'}
-                {grade === 'accents' && `🟡 Casi: ojo con las tildes → “${entry.word}”`}
-                {grade === 'wrong' && `❌ Se escribe “${entry.word}”`}
+                {grade === 'exact' && `✅ ${t('¡Perfecto!')}`}
+                {grade === 'accents' && `🟡 ${t('Casi: ojo con las tildes →')} “${entry.word}”`}
+                {grade === 'wrong' && `❌ ${t('Se escribe')} “${entry.word}”`}
               </p>
               <button type="button" onClick={next} className={gameButton}>
-                {round + 1 < words.length ? 'Siguiente →' : 'Ver resultado'}
+                {round + 1 < words.length ? t('Siguiente →') : t('Ver resultado')}
               </button>
             </>
           ) : (
-            <button type="submit" disabled={!answer.trim()} className={`${gameButton} w-full`}>Comprobar</button>
+            <button type="submit" disabled={!answer.trim()} className={`${gameButton} w-full`}>{t('Comprobar')}</button>
           )}
         </form>
       )}

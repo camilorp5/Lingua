@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { fetchAvailableWords } from '../services/apiClient.js';
+import { t } from '../i18n/index.js';
 
 const EMPTY_WORDS = [];
 // Última lista por idioma: al volver a la bóveda se muestra al instante mientras se actualiza.
@@ -23,7 +24,7 @@ export default function useAvailableWords(language) {
         setState({
           language,
           words: lastWordsByLanguage.get(language) || EMPTY_WORDS,
-          error: 'No se pudieron cargar las palabras disponibles.'
+          error: t('No se pudieron cargar las palabras disponibles.')
         });
       });
     return () => controller.abort();

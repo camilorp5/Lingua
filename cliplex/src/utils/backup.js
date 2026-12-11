@@ -2,6 +2,7 @@
 // evaluaciones, vídeos bloqueados y preferencias). Todo vive en localStorage bajo el prefijo
 // `clipLex_`. En iPhone, la app instalada no comparte almacenamiento con Safari, así que esta
 // copia es la forma de llevarse el progreso de un sitio a otro.
+import { t } from '../i18n/index.js';
 
 const STORAGE_PREFIX = 'clipLex_';
 const BACKUP_APP = 'lingua';
@@ -49,17 +50,17 @@ export function parseBackup(text) {
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error('El archivo no es una copia de Lingua válida.');
+    throw new Error(t('El archivo no es una copia de Lingua válida.'));
   }
   if (parsed?.app !== BACKUP_APP || typeof parsed.data !== 'object' || parsed.data === null) {
-    throw new Error('El archivo no es una copia de Lingua válida.');
+    throw new Error(t('El archivo no es una copia de Lingua válida.'));
   }
   if (parsed.version > BACKUP_VERSION) {
-    throw new Error('Esta copia es de una versión más nueva de Lingua. Actualiza la app e inténtalo de nuevo.');
+    throw new Error(t('Esta copia es de una versión más nueva de Lingua. Actualiza la app e inténtalo de nuevo.'));
   }
   const entries = Object.entries(parsed.data)
     .filter(([key, value]) => key.startsWith(STORAGE_PREFIX) && typeof value === 'string');
-  if (!entries.length) throw new Error('La copia no contiene datos.');
+  if (!entries.length) throw new Error(t('La copia no contiene datos.'));
   return { exportedAt: parsed.exportedAt, entries };
 }
 

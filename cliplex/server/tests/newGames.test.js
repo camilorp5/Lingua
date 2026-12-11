@@ -15,8 +15,8 @@ test('clue ladder goes from hard to easy and never shows the word', () => {
   ladder.slice(0, -1).forEach((clue) => assert.ok(!clue.text.toLowerCase().includes('chapéu'), clue.text));
   assert.match(ladder.at(-2).text, /6 letras/);
   assert.equal(ladder.at(-1).text, 'C _ _ P _ _');
-  assert.equal(getClueLevel(0, 7), 'Difícil');
-  assert.equal(getClueLevel(6, 7), 'Fácil');
+  assert.equal(getClueLevel(0, 7), 'hard');
+  assert.equal(getClueLevel(6, 7), 'easy');
   assert.equal(getGuessPoints(1), 10);
   assert.equal(getGuessPoints(99), 1);
 });

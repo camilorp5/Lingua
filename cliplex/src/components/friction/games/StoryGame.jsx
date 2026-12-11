@@ -3,6 +3,7 @@ import GameShell, { GameOver, gameButton, gameSecondaryButton } from './GameShel
 import { fetchStories } from '../../../services/apiClient.js';
 import { shuffle } from '../../../utils/games/gameWords.js';
 import { gradeStory, parseStory, storyPlainText } from '../../../utils/games/story.js';
+import { t, tk } from '../../../i18n/index.js';
 
 const GRADE_STYLES = {
   exact: 'border-emerald-400 bg-emerald-500/15 text-emerald-200',
@@ -46,8 +47,8 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
           status: 'error',
           stories: [],
           error: error.status === 429
-            ? 'Has creado muchas historias en poco tiempo. Prueba de nuevo en un rato.'
-            : 'No se pudieron cargar las historias. Revisa tu conexión e inténtalo otra vez.'
+            ? tk('Has creado muchas historias en poco tiempo. Prueba de nuevo en un rato.')
+            : tk('No se pudieron cargar las historias. Revisa tu conexión e inténtalo otra vez.')
         });
       });
     return () => controller.abort();
@@ -91,37 +92,37 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
   }
 
   const subtitle = state.status === 'loading'
-    ? 'Buscando historias…'
-    : finished ? 'Partida terminada' : story ? `Historia ${index + 1} de ${state.stories.length}` : '';
+    ? t('Buscando historias…')
+    : finished ? t('Partida terminada') : story ? t('Historia {n} de {total}', { n: index + 1, total: state.stories.length }) : '';
 
   return (
-    <GameShell icon="📖" title="Completa la historia" subtitle={subtitle} onBack={onBack} onRestart={restart}>
+    <GameShell icon="📖" title={t('Completa la historia')} subtitle={subtitle} onBack={onBack} onRestart={restart}>
       {state.status === 'loading' && (
         <section className="flex flex-col items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center">
           <span className="text-3xl animate-pulse">📖</span>
-          <p className="text-sm text-slate-300">Buscando historias con tus palabras…</p>
-          <p className="text-[11px] text-slate-500">Si no hay suficientes, se escriben nuevas (puede tardar unos segundos).</p>
+          <p className="text-sm text-slate-300">{t('Buscando historias con tus palabras…')}</p>
+          <p className="text-[11px] text-slate-500">{t('Si no hay suficientes, se escriben nuevas (puede tardar unos segundos).')}</p>
         </section>
       )}
 
       {state.status === 'error' && (
         <section className="flex flex-col items-center gap-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-5 text-center">
-          <p className="text-sm text-rose-200">{state.error}</p>
-          <button type="button" onClick={restart} className={gameButton}>Reintentar</button>
+          <p className="text-sm text-rose-200">{t(state.error)}</p>
+          <button type="button" onClick={restart} className={gameButton}>{t('Reintentar')}</button>
         </section>
       )}
 
       {state.status === 'ready' && !state.stories.length && (
         <section className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-5 text-center">
-          <p className="text-sm text-slate-300">Todavía no hay historias con tus palabras. Prueba de nuevo en un rato.</p>
-          <button type="button" onClick={restart} className={gameButton}>Reintentar</button>
+          <p className="text-sm text-slate-300">{t('Todavía no hay historias con tus palabras. Prueba de nuevo en un rato.')}</p>
+          <button type="button" onClick={restart} className={gameButton}>{t('Reintentar')}</button>
         </section>
       )}
 
       {finished && state.stories.length > 0 && (
         <GameOver
-          title={`${score.correct} de ${score.total} huecos correctos`}
-          detail="Las palabras con tilde mal puesta cuentan como bien, pero fíjate en la corrección."
+          title={t('{score} de {total} huecos correctos', { score: score.correct, total: score.total })}
+          detail={t('Las palabras con tilde mal puesta cuentan como bien, pero fíjate en la corrección.')}
           onRestart={restart}
           onBack={onBack}
         />
@@ -130,7 +131,7 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
       {story && !finished && (
         <section className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
           {story.title && <h3 className="text-base font-black text-white">{story.title}</h3>}
-          <p className="text-xs text-slate-400">Escribe en cada hueco la palabra de tu bóveda que falta.</p>
+          <p className="text-xs text-slate-400">{t('Escribe en cada hueco la palabra de tu bóveda que falta.')}</p>
 
           <div className="whitespace-pre-wrap text-[15px] leading-9 text-slate-100">
             {segments.map((segment, position) => {
@@ -149,7 +150,7 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
                     autoCorrect="off"
                     autoComplete="off"
                     spellCheck={false}
-                    aria-label={`Hueco ${segment.id}`}
+                    aria-label={t('Hueco {n}', { n: segment.id })}
                     style={{ width }}
                     className={`mx-0.5 rounded-md border-b-2 px-1.5 py-0.5 text-center text-[15px] font-bold leading-6 outline-none ${
                       grade ? GRADE_STYLES[grade] : 'border-amber-400 bg-slate-950 text-amber-200 focus:bg-slate-800'
@@ -174,7 +175,7 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
               </div>
             ) : (
               <button type="button" onClick={() => setShowBank(true)} className={`${gameSecondaryButton} self-start`}>
-                💡 Ver las palabras
+                💡 {t('Ver las palabras')}
               </button>
             )
           )}
@@ -182,16 +183,16 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
           {grades ? (
             <>
               <p className="text-sm font-bold text-slate-200">
-                {blanks.filter((segment) => grades[segment.id] !== 'wrong').length} de {blanks.length} correctas
+                {t('{score} de {total} correctas', { score: blanks.filter((segment) => grades[segment.id] !== 'wrong').length, total: blanks.length })}
               </p>
               <div className="flex gap-2">
                 {onPlaySentence && (
                   <button type="button" onClick={() => onPlaySentence(storyPlainText(story.text))} className={gameSecondaryButton}>
-                    🔊 Escuchar
+                    🔊 {t('Escuchar')}
                   </button>
                 )}
                 <button type="button" onClick={next} className={`${gameButton} flex-1`}>
-                  {index + 1 < state.stories.length ? 'Siguiente historia →' : 'Ver resultado'}
+                  {index + 1 < state.stories.length ? t('Siguiente historia →') : t('Ver resultado')}
                 </button>
               </div>
             </>
@@ -202,7 +203,7 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
               disabled={blanks.some((segment) => !answers[segment.id]?.trim())}
               className={gameButton}
             >
-              Comprobar
+              {t('Comprobar')}
             </button>
           )}
         </section>

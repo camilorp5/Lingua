@@ -1,5 +1,6 @@
 import { API_BASE_URL } from '../config/api.js';
 import { cleanTranscriptText } from '../../shared/transcriptText.js';
+import { t } from '../i18n/index.js';
 
 const isDev = import.meta.env.DEV;
 
@@ -193,7 +194,7 @@ async function requestWordClips({
         : []).map(normalizeClip);
 
     if (clips.length === 0) {
-      throw new Error(`YouTube no devolvió videos con subtítulos para "${word}".`);
+      throw new Error(t('YouTube no devolvió videos con subtítulos para «{word}».', { word }));
     }
 
     if (!Array.isArray(data) && !Array.isArray(data?.clips)) {
@@ -282,7 +283,7 @@ export function fetchLineTranslations({ lines, from, to }) {
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error || `Error HTTP ${res.status}`);
       if (!Array.isArray(data?.translations) || data.translations.length !== lines.length) {
-        throw new Error('Respuesta de traducción inválida.');
+        throw new Error(t('Respuesta de traducción inválida.'));
       }
       return data.translations;
     })();
@@ -374,7 +375,7 @@ export async function lookupWord({ word, targetLang, uiLang, sentenceContext = '
       return {
         word,
         phonetic: '',
-        meaning: 'Definición no disponible por ahora.',
+        meaning: t('Definición no disponible por ahora.'),
         example: sentenceContext,
       };
     }
@@ -387,7 +388,7 @@ export async function lookupWord({ word, targetLang, uiLang, sentenceContext = '
     return {
       word,
       phonetic: '',
-      meaning: 'Definición no disponible sin conexión al backend.',
+      meaning: t('Definición no disponible sin conexión.'),
       example: sentenceContext,
     };
   }

@@ -7,6 +7,7 @@ import {
   scoreEvaluation,
   toStoredWordResults
 } from '../utils/weeklyEvaluation.js';
+import { tk } from '../i18n/index.js';
 
 // { [perfil]: { schedule, languages: { [idioma]: { lastTakenAt, words: { [clave]: resultado }, history } } } }
 // Va en su propia clave: no cambia el formato de la bóveda ni de los perfiles.
@@ -22,7 +23,7 @@ function readStore() {
     return { data: saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}, error: '' };
   } catch (error) {
     console.error('Could not read the weekly evaluation data:', error);
-    return { data: {}, error: 'No se pudieron cargar los datos de la evaluación semanal.' };
+    return { data: {}, error: tk('No se pudieron cargar los datos de la evaluación semanal.') };
   }
 }
 
@@ -47,7 +48,7 @@ export default function useWeeklyEvaluation(profileId, { onFinished } = {}) {
       if (active) setStorageError('');
     }).catch((error) => {
       console.error('Could not save the weekly evaluation data:', error);
-      if (active) setStorageError('No se pudieron guardar los resultados de la evaluación.');
+      if (active) setStorageError(tk('No se pudieron guardar los resultados de la evaluación.'));
     });
     return () => {
       active = false;

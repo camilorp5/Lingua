@@ -2,6 +2,7 @@ import { useState } from 'react';
 import FlashcardEditor from './FlashcardEditor.jsx';
 import useWordImage from '../../hooks/useWordImage.js';
 import { getCardContent, getWordKey } from '../../utils/flashcards.js';
+import { t } from '../../i18n/index.js';
 
 function pickRandomKey(words, excludeKey) {
   const candidates = words.length > 1
@@ -19,16 +20,16 @@ function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry, image }
       <button
         type="button"
         onClick={onFlip}
-        aria-label={flipped ? 'Ver la palabra' : 'Dar la vuelta a la tarjeta'}
+        aria-label={flipped ? t('Ver la palabra') : t('Dar la vuelta a la tarjeta')}
         aria-pressed={flipped}
         className={`relative h-full w-full rounded-3xl transition-transform duration-500 [transform-style:preserve-3d] focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
           flipped ? '[transform:rotateY(180deg)]' : ''
         }`}
       >
         <div className={`${faceClass} border-amber-500/30 bg-gradient-to-br from-slate-900 to-slate-950`}>
-          <span className="text-[10px] font-bold uppercase tracking-widest text-amber-400">Palabra</span>
+          <span className="text-[10px] font-bold uppercase tracking-widest text-amber-400">{t('Palabra')}</span>
           <p className="break-words text-[clamp(1.5rem,5cqh,1.875rem)] font-black text-white">{content.front}</p>
-          <span className="text-[11px] text-slate-500">Toca para ver el significado</span>
+          <span className="text-[11px] text-slate-500">{t('Toca para ver el significado')}</span>
         </div>
         <div className={`${faceClass} border-indigo-500/30 bg-gradient-to-br from-indigo-950 to-slate-950 [transform:rotateY(180deg)]`}>
           {image && (
@@ -41,17 +42,17 @@ function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry, image }
               className="aspect-square h-[clamp(2.5rem,10cqh,4.5rem)] shrink-0 rounded-xl border border-indigo-500/30 object-cover"
             />
           )}
-          <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300">Significado</span>
+          <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300">{t('Significado')}</span>
           <p className={`break-words text-lg font-bold ${content.meaning ? 'text-white' : 'italic text-slate-500'}`}>
             {content.meaning || {
-              generating: '✨ Generando significado…',
-              unknown: 'La IA no conoce esta palabra: edita la tarjeta para escribir su significado'
-            }[status] || 'Sin significado todavía'}
+              generating: `✨ ${t('Generando significado…')}`,
+              unknown: t('La IA no conoce esta palabra: edita la tarjeta para escribir su significado')
+            }[status] || t('Sin significado todavía')}
           </p>
           <div className="w-full border-t border-indigo-500/20 pt-3">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300">Ejemplo</span>
+            <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-300">{t('Ejemplo')}</span>
             <p className={`mt-1 break-words text-sm italic ${content.example ? 'text-slate-200' : 'text-slate-500'}`}>
-              {content.example ? `“${content.example}”` : status === 'generating' ? 'Generando ejemplo…' : 'Sin frase de ejemplo'}
+              {content.example ? `“${content.example}”` : status === 'generating' ? t('Generando ejemplo…') : t('Sin frase de ejemplo')}
             </p>
           </div>
         </div>
@@ -62,14 +63,14 @@ function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry, image }
           onClick={onRetry}
           className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-indigo-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-indigo-500"
         >
-          ✨ Reintentar generar
+          ✨ {t('Reintentar generar')}
         </button>
       )}
       {!flipped && (
         <button
           type="button"
           onClick={onSpeak}
-          aria-label={`Escuchar ${content.front}`}
+          aria-label={t('Escuchar {word}', { word: content.front })}
           className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-base hover:bg-white/20"
         >
           🔊
@@ -123,21 +124,21 @@ export default function SrsView({ words, lang, languageName, translations, getCa
       {words.length === 0 ? (
         <section className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-slate-700 p-6 text-center">
           <span className="text-3xl">🗂️</span>
-          <p className="text-sm text-slate-300">Aún no hay palabras en tu bóveda para este idioma.</p>
+          <p className="text-sm text-slate-300">{t('Aún no hay palabras en tu bóveda para este idioma.')}</p>
           <button
             type="button"
             onClick={onGoToVault}
             className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-black"
           >
-            Ir a la bóveda
+            {t('Ir a la bóveda')}
           </button>
         </section>
       ) : (
         <>
-          <div role="tablist" aria-label="Modo de repaso" className="grid grid-cols-2 rounded-xl border border-slate-800 bg-slate-900 p-1">
+          <div role="tablist" aria-label={t('Modo de repaso')} className="grid grid-cols-2 rounded-xl border border-slate-800 bg-slate-900 p-1">
             {[
-              ['practice', '🎴 Práctica'],
-              ['edit', `✏️ Editar tarjetas${incompleteCount ? ` (${incompleteCount})` : ''}`]
+              ['practice', `🎴 ${t('Práctica')}`],
+              ['edit', `✏️ ${t('Editar tarjetas')}${incompleteCount ? ` (${incompleteCount})` : ''}`]
             ].map(([id, label]) => (
               <button
                 key={id}
@@ -155,7 +156,7 @@ export default function SrsView({ words, lang, languageName, translations, getCa
           </div>
 
           {mode === 'practice' && practiceContent && (
-            <section className="flex flex-col gap-3" aria-label="Práctica">
+            <section className="flex flex-col gap-3" aria-label={t('Práctica')}>
               <Flashcard
                 key={getWordKey(practiceWord)}
                 content={practiceContent}
@@ -172,7 +173,7 @@ export default function SrsView({ words, lang, languageName, translations, getCa
                   onClick={editPracticeCard}
                   className="rounded-xl border border-slate-700 py-2.5 text-xs font-bold text-slate-200 hover:bg-slate-800"
                 >
-                  ✏️ Editar esta tarjeta
+                  ✏️ {t('Editar esta tarjeta')}
                 </button>
                 <button
                   type="button"
@@ -180,12 +181,12 @@ export default function SrsView({ words, lang, languageName, translations, getCa
                   disabled={practiceWords.length < 2}
                   className="rounded-xl bg-indigo-600 py-2.5 text-xs font-black text-white hover:bg-indigo-500 disabled:opacity-50"
                 >
-                  🔀 Otra palabra
+                  🔀 {t('Otra palabra')}
                 </button>
               </div>
               <p className="srs-count text-center text-[11px] text-slate-500">
-                {practiceWords.length} {practiceWords.length === 1 ? 'tarjeta' : 'tarjetas'} en práctica
-                {restingCount > 0 ? ` · 🟢 ${restingCount} dominadas descansan` : ''}
+                {t(practiceWords.length === 1 ? '{count} tarjeta en práctica' : '{count} tarjetas en práctica', { count: practiceWords.length })}
+                {restingCount > 0 ? ` · 🟢 ${t('{count} dominadas descansan', { count: restingCount })}` : ''}
               </p>
             </section>
           )}
@@ -194,7 +195,7 @@ export default function SrsView({ words, lang, languageName, translations, getCa
             <section className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-emerald-700/60 p-6 text-center">
               <span className="text-3xl">🌿</span>
               <p className="text-sm text-slate-300">
-                Todas tus palabras están en verde y descansan. Volverán tras su próxima evaluación.
+                {t('Todas tus palabras están en verde y descansan. Volverán tras su próxima evaluación.')}
               </p>
             </section>
           )}

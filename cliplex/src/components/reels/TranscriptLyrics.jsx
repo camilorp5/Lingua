@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { tokenMatchesForm } from '../../../shared/hangul.js';
+import { t } from '../../i18n/index.js';
 
 function normalizeWord(value) {
   return (value || '')
@@ -70,7 +71,7 @@ export default function TranscriptLyrics({
         role={isCurrent ? undefined : 'button'}
         tabIndex={isCurrent ? undefined : 0}
         aria-live="polite"
-        aria-label={isCurrent ? undefined : `Saltar a ${formatTime(line.startSec)}: ${line.text}`}
+        aria-label={isCurrent ? undefined : t('Saltar a {time}: {text}', { time: formatTime(line.startSec), text: line.text })}
         onClick={isCurrent ? undefined : () => onSeekLine(line, lineIndex)}
         onKeyDown={isCurrent ? undefined : (event) => {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -110,7 +111,7 @@ export default function TranscriptLyrics({
                   event.stopPropagation();
                   setRevealedLine(lineKey);
                 }}
-                title="Toca para ver la palabra"
+                title={t('Toca para ver la palabra')}
                 className="rounded bg-amber-400/20 px-1 font-black tracking-tighter text-amber-300 ring-1 ring-amber-400/60"
               >
                 {blank}
@@ -142,7 +143,7 @@ export default function TranscriptLyrics({
           }`}
         >
           {lineTranslations?.[lineIndex]
-            || (lineTranslationStatus === 'error' ? 'No se pudo traducir este subtítulo.' : 'Traduciendo…')}
+            || (lineTranslationStatus === 'error' ? t('No se pudo traducir este subtítulo.') : t('Traduciendo…'))}
         </p>
       )}
       {!hideTranslation && translation && (

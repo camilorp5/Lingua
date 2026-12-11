@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import GameShell, { GameOver } from './GameShell.jsx';
 import { createRandom } from '../../../utils/games/gameWords.js';
 import { buildMemoryDeck } from '../../../utils/games/miniGames.js';
+import { t } from '../../../i18n/index.js';
 
 const FLIP_BACK_MS = 1100;
 
@@ -51,8 +52,8 @@ export default function MemoryGame({ entries, onResult, onBack, onPlayWord }) {
   }
 
   return (
-    <GameShell icon="🃏" title="Memorama" subtitle={`${matched.length}/${entries.length} parejas · ${moves} jugadas`} onBack={onBack} onRestart={restart}>
-      {done && <GameOver title="¡Todas las parejas!" detail={`En ${moves} jugadas (lo mínimo son ${entries.length}).`} onRestart={restart} onBack={onBack} />}
+    <GameShell icon="🃏" title={t('Memorama')} subtitle={t('{matched}/{total} parejas · {moves} jugadas', { matched: matched.length, total: entries.length, moves })} onBack={onBack} onRestart={restart}>
+      {done && <GameOver title={t('¡Todas las parejas!')} detail={t('En {moves} jugadas (lo mínimo son {min}).', { moves, min: entries.length })} onRestart={restart} onBack={onBack} />}
       <div className="grid grid-cols-3 gap-2">
         {deck.map((card) => {
           const isMatched = matched.includes(card.pairKey);
@@ -62,7 +63,7 @@ export default function MemoryGame({ entries, onResult, onBack, onPlayWord }) {
               key={card.id}
               type="button"
               onClick={() => flip(card)}
-              aria-label={isOpen ? card.text : 'Carta tapada'}
+              aria-label={isOpen ? card.text : t('Carta tapada')}
               className={`flex min-h-24 items-center justify-center rounded-xl border p-2 text-center transition-colors ${
                 isMatched ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
                   : isOpen ? 'border-amber-400 bg-slate-800 text-white'

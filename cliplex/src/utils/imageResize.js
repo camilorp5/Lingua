@@ -1,11 +1,12 @@
 // Reduce una imagen subida por el usuario a una miniatura JPEG (data URL) para guardarla en el
 // dispositivo sin ocupar mucho (~20–40 KB).
+import { t } from '../i18n/index.js';
 export const MAX_IMAGE_SIDE = 320;
 
 export function resizeImageFile(file, { maxSide = MAX_IMAGE_SIDE, quality = 0.75 } = {}) {
   return new Promise((resolve, reject) => {
     if (!file?.type?.startsWith('image/')) {
-      reject(new Error('El archivo no es una imagen.'));
+      reject(new Error(t('El archivo no es una imagen.')));
       return;
     }
     const url = URL.createObjectURL(file);
@@ -26,7 +27,7 @@ export function resizeImageFile(file, { maxSide = MAX_IMAGE_SIDE, quality = 0.75
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('No se pudo leer la imagen.'));
+      reject(new Error(t('No se pudo leer la imagen.')));
     };
     img.src = url;
   });

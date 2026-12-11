@@ -1,13 +1,19 @@
 import { useMemo, useState } from 'react';
 import useAvailableWords from '../../hooks/useAvailableWords.js';
+import { getUiLocale, t, tk } from '../../i18n/index.js';
 
 // Color de la última evaluación semanal.
 const STATUS_BADGES = {
-  green: { label: '🟢 Dominada', title: 'Descansa: sin videos ni flashcards hasta volver a la prueba', className: 'bg-emerald-500/15 text-emerald-300' },
-  yellow: { label: '🟡 Casi', title: 'Aparece menos en el feed', className: 'bg-amber-500/15 text-amber-300' },
-  red: { label: '🔴 Repasar', title: 'Aparece más en el feed', className: 'bg-rose-500/15 text-rose-300' }
+  green: { label: tk('🟢 Dominada'), title: tk('Descansa: sin videos ni flashcards hasta volver a la prueba'), className: 'bg-emerald-500/15 text-emerald-300' },
+  yellow: { label: tk('🟡 Casi'), title: tk('Aparece menos en el feed'), className: 'bg-amber-500/15 text-amber-300' },
+  red: { label: tk('🔴 Repasar'), title: tk('Aparece más en el feed'), className: 'bg-rose-500/15 text-rose-300' }
 };
 
+/**
+ * Bóveda: las palabras que el usuario quiere aprender. Todas entran solas en el feed (las verdes
+ * descansan). Debajo, las palabras disponibles (con videos ya guardados): se eligen y se añaden
+ * a la bóveda con un botón.
+ */
 export default function VaultView({
   words,
   language,
@@ -15,63 +21,46 @@ export default function VaultView({
   uiLang,
   translations,
   onAdd,
-  onSearchAndMix,
-  isSearching,
   onRemove,
+  onGoToFeed,
   wordStatuses = {}
 }) {
   const [newWord, setNewWord] = useState('');
-  const [selectedWords, setSelectedWords] = useState([]);
+  const [selected, setSelected] = useState([]); // palabras disponibles elegidas
+  const [justAdded, setJustAdded] = useState(0);
   // Palabras con videos ya guardados en el servidor que aún no están en la bóveda.
   const { words: cachedWords, isLoading: isLoadingAvailable, error: availableError } = useAvailableWords(targetLang);
   const availableWords = useMemo(() => {
     const saved = new Set(words.map((word) => word.word.toLowerCase()));
     return cachedWords.filter((item) => !saved.has(item.word.toLowerCase()));
   }, [cachedWords, words]);
+  // Solo cuentan las elegidas que siguen disponibles (no las que ya se añadieron).
+  const selectedAvailable = availableWords.filter((item) => selected.includes(item.word.toLowerCase()));
+  const allSelected = availableWords.length > 0 && selectedAvailable.length === availableWords.length;
+  const restingCount = words.filter((word) => wordStatuses[word.word.toLocaleLowerCase()] === 'green').length;
 
   function addWord(event) {
     event.preventDefault();
     const word = newWord.trim();
     if (!word) return;
     onAdd({ word, phonetic: '', dictionaryMeaning: {} }, targetLang);
-    setSelectedWords((current) => (
-      current.some((selected) => selected.toLowerCase() === word.toLowerCase())
-        ? current
-        : [word, ...current]
-    ));
     setNewWord('');
+    setJustAdded(1);
   }
 
-  function toggleSelectedWord(word) {
-    setSelectedWords((current) => (
-      current.some((selected) => selected.toLowerCase() === word.toLowerCase())
-        ? current.filter((selected) => selected.toLowerCase() !== word.toLowerCase())
-        : [...current, word]
-    ));
+  function toggle(word) {
+    const key = word.toLowerCase();
+    setSelected((current) => (current.includes(key) ? current.filter((item) => item !== key) : [...current, key]));
   }
 
-  const isSelected = (word) => selectedWords.some((selected) => selected.toLowerCase() === word.toLowerCase());
-  const allSelected = words.length > 0 && words.every((word) => isSelected(word.word));
-  const selectedSavedCount = words.filter((word) => isSelected(word.word)).length;
-  const selectedAvailableCount = availableWords.filter((item) => isSelected(item.word)).length;
-  const allAvailableSelected = availableWords.length > 0 && selectedAvailableCount === availableWords.length;
-
-  // Selecciona todas las palabras de la bóveda (o quita la selección si ya estaban todas).
-  // Solo cambia las palabras de su sección; la selección de la otra se conserva.
-  function setSectionSelection(sectionWords, selected) {
-    const section = new Set(sectionWords.map((word) => word.toLowerCase()));
-    setSelectedWords((current) => {
-      const others = current.filter((word) => !section.has(word.toLowerCase()));
-      return selected ? [...others, ...sectionWords] : others;
-    });
+  function toggleAll() {
+    setSelected(allSelected ? [] : availableWords.map((item) => item.word.toLowerCase()));
   }
 
-  function toggleSelectAll() {
-    setSectionSelection(words.map((word) => word.word), !allSelected);
-  }
-
-  function toggleSelectAllAvailable() {
-    setSectionSelection(availableWords.map((item) => item.word), !allAvailableSelected);
+  function addSelected() {
+    selectedAvailable.forEach((item) => onAdd({ word: item.word, phonetic: '', dictionaryMeaning: {} }, targetLang));
+    setJustAdded(selectedAvailable.length);
+    setSelected([]);
   }
 
   return (
@@ -79,7 +68,10 @@ export default function VaultView({
       <header className="flex justify-between items-center border-b border-slate-800 pb-3">
         <div>
           <h2 className="text-lg font-black text-white">{translations.vault}</h2>
-          <p className="text-xs text-slate-400">{words.length} palabras guardadas</p>
+          <p className="text-xs text-slate-400">
+            {t(words.length === 1 ? '{count} palabra · todas salen en tu feed' : '{count} palabras · todas salen en tu feed', { count: words.length })}
+            {restingCount > 0 ? ` (🟢 ${t('{count} descansan', { count: restingCount })})` : ''}
+          </p>
         </div>
         {/* Idioma de la bóveda: el idioma destino elegido en el menú general de la app. */}
         {language && (
@@ -93,8 +85,8 @@ export default function VaultView({
         <input
           value={newWord}
           onChange={(event) => setNewWord(event.target.value)}
-          placeholder="Añadir una palabra"
-          aria-label="Nueva palabra"
+          placeholder={t('Añadir una palabra')}
+          aria-label={t('Nueva palabra')}
           className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white placeholder:text-slate-500"
         />
         <button
@@ -102,49 +94,41 @@ export default function VaultView({
           disabled={!newWord.trim()}
           className="rounded-xl bg-amber-400 px-3 py-2 text-xs font-bold text-black disabled:opacity-50"
         >
-          Añadir
+          {t('Añadir')}
         </button>
       </form>
 
+      {justAdded > 0 && (
+        <div role="status" className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2">
+          <p className="flex-1 text-xs text-emerald-200">
+            ✓ {t(justAdded === 1 ? 'Añadida a tu bóveda. Sus videos ya entran en tu feed.' : '{count} añadidas a tu bóveda. Sus videos ya entran en tu feed.', { count: justAdded })}
+          </p>
+          {onGoToFeed && (
+            <button type="button" onClick={onGoToFeed} className="shrink-0 rounded-lg bg-purple-500 px-2.5 py-1 text-[11px] font-black text-white">
+              ▶ {t('Ver videos')}
+            </button>
+          )}
+          <button type="button" onClick={() => setJustAdded(0)} aria-label={t('Cerrar')} className="shrink-0 px-1 text-emerald-300">✕</button>
+        </div>
+      )}
+
       {words.length === 0 ? (
-        <div className="text-center py-12 text-slate-500 text-xs flex flex-col items-center gap-2">
+        <div className="text-center py-8 text-slate-500 text-xs flex flex-col items-center gap-2">
           <span className="text-3xl">📦</span>
-          <p className="max-w-[200px]">{translations.emptyVault}</p>
+          <p className="max-w-[240px]">{t('Tu bóveda está vacía. Elige abajo entre las palabras disponibles o toca cualquier palabra en los videos.')}</p>
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-slate-400">
-              {selectedSavedCount} de {words.length} seleccionadas
-            </span>
-            <button
-              type="button"
-              onClick={toggleSelectAll}
-              aria-pressed={allSelected}
-              className="rounded-xl border border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-200 transition-colors hover:border-amber-400 hover:text-amber-300"
-            >
-              {allSelected ? '✕ Quitar selección' : '☑️ Seleccionar todas'}
-            </button>
-          </div>
-          {words.map((word) => (
-            <article key={`${word.word}-${word.savedAt}`} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap justify-between items-center gap-3">
-              <div className="flex min-w-0 flex-1 items-start gap-3">
-                <input
-                  type="checkbox"
-                  checked={isSelected(word.word)}
-                  onChange={() => toggleSelectedWord(word.word)}
-                  aria-label={`Buscar clips para ${word.word}`}
-                  className="mt-1 accent-amber-400"
-                />
-                <div>
-                  <div className="flex items-center gap-2">
+          {words.map((word) => {
+            const badge = STATUS_BADGES[wordStatuses[word.word.toLocaleLowerCase()]];
+            return (
+              <article key={`${word.word}-${word.savedAt}`} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex justify-between items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-base font-bold text-amber-300">{word.word}</h3>
-                    {STATUS_BADGES[wordStatuses[word.word.toLocaleLowerCase()]] && (
-                      <span
-                        title={STATUS_BADGES[wordStatuses[word.word.toLocaleLowerCase()]].title}
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${STATUS_BADGES[wordStatuses[word.word.toLocaleLowerCase()]].className}`}
-                      >
-                        {STATUS_BADGES[wordStatuses[word.word.toLocaleLowerCase()]].label}
+                    {badge && (
+                      <span title={t(badge.title)} className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badge.className}`}>
+                        {t(badge.label)}
                       </span>
                     )}
                     <span className="text-xs font-mono text-slate-400">{word.phonetic}</span>
@@ -154,50 +138,43 @@ export default function VaultView({
                   </p>
                   {word.nextReviewDate && (
                     <p className="text-[10px] text-slate-500 mt-1">
-                      Próximo repaso: {new Date(word.nextReviewDate).toLocaleDateString()}
+                      {t('Próximo repaso:')} {new Date(word.nextReviewDate).toLocaleDateString(getUiLocale())}
                     </p>
                   )}
                 </div>
-              </div>
-              <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedWords((current) => current.filter(
-                      (selected) => selected.toLowerCase() !== word.word.toLowerCase()
-                    ));
-                    onRemove(word);
-                  }}
-                  aria-label={`Remove ${word.word}`}
-                  className="text-slate-400 px-2"
+                  onClick={() => onRemove(word)}
+                  aria-label={t('Quitar {word} de la bóveda', { word: word.word })}
+                  className="shrink-0 px-2 text-slate-400"
                 >
                   ✕
                 </button>
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       )}
 
-      {/* Palabras con videos ya en caché: se ofrecen sin seleccionar y sin guardarlas en la bóveda. */}
+      {/* Palabras con videos ya guardados que aún no están en la bóveda: se eligen y se añaden. */}
       <section className="flex flex-col gap-3 border-t border-slate-800 pt-4">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-black text-white">Palabras disponibles</h3>
+            <h3 className="text-sm font-black text-white">{t('Palabras disponibles')}</h3>
             <p className="text-xs text-slate-400">
               {isLoadingAvailable
-                ? 'Cargando…'
-                : `${selectedAvailableCount} de ${availableWords.length} seleccionadas · ya tienen videos`}
+                ? t('Cargando…')
+                : t('Elige las que quieras aprender y añádelas a tu bóveda.')}
             </p>
           </div>
-          {availableWords.length > 0 && (
+          {availableWords.length > 1 && (
             <button
               type="button"
-              onClick={toggleSelectAllAvailable}
-              aria-pressed={allAvailableSelected}
+              onClick={toggleAll}
+              aria-pressed={allSelected}
               className="shrink-0 rounded-xl border border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-200 transition-colors hover:border-amber-400 hover:text-amber-300"
             >
-              {allAvailableSelected ? '✕ Quitar selección' : '☑️ Seleccionar todas'}
+              {allSelected ? `✕ ${t('Ninguna')}` : `☑️ ${t('Todas')}`}
             </button>
           )}
         </div>
@@ -205,27 +182,27 @@ export default function VaultView({
         {!isLoadingAvailable && !availableError && availableWords.length === 0 && (
           <p className="text-xs text-slate-500">
             {cachedWords.length > 0
-              ? 'Todas las palabras con videos ya están en tu bóveda.'
-              : 'Todavía no hay palabras con videos guardados en este idioma.'}
+              ? t('Todas las palabras disponibles ya están en tu bóveda.')
+              : t('Todavía no hay palabras con videos guardados en este idioma.')}
           </p>
         )}
         <div className="flex flex-wrap gap-2">
           {availableWords.map((item) => {
-            const selected = isSelected(item.word);
+            const isOn = selected.includes(item.word.toLowerCase());
             return (
               <button
                 key={item.word}
                 type="button"
-                onClick={() => toggleSelectedWord(item.word)}
-                aria-pressed={selected}
-                title={`${item.clips} videos`}
+                onClick={() => toggle(item.word)}
+                aria-pressed={isOn}
+                title={t('{count} videos', { count: item.clips })}
                 className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-bold transition-colors ${
-                  selected
+                  isOn
                     ? 'border-amber-400 bg-amber-400/15 text-amber-300'
                     : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-500'
                 }`}
               >
-                <span>{selected ? '✓' : '＋'}</span>
+                <span>{isOn ? '✓' : '＋'}</span>
                 <span>{item.word}</span>
                 <span className="text-[10px] font-normal text-slate-400">🎬 {item.clips}</span>
               </button>
@@ -233,14 +210,16 @@ export default function VaultView({
           })}
         </div>
       </section>
-      <button
-        type="button"
-        onClick={() => onSearchAndMix(targetLang, selectedWords)}
-        disabled={isSearching || selectedWords.length === 0}
-        className="sticky bottom-0 rounded-2xl bg-purple-500 py-3 text-sm font-black text-white shadow-lg disabled:opacity-50"
-      >
-        Ver videos ({selectedWords.length})
-      </button>
+
+      {selectedAvailable.length > 0 && (
+        <button
+          type="button"
+          onClick={addSelected}
+          className="sticky bottom-0 rounded-2xl bg-amber-400 py-3 text-sm font-black text-black shadow-lg"
+        >
+          ➕ {t('Añadir {count} a mi bóveda', { count: selectedAvailable.length })}
+        </button>
+      )}
     </div>
   );
 }

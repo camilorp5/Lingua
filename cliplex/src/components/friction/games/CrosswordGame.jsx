@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import GameShell, { GameOver, gameButton, gameSecondaryButton } from './GameShell.jsx';
 import { createRandom, getClue, toGridForm } from '../../../utils/games/gameWords.js';
 import { crosswordCellKey, generateCrossword, getClueCells, isClueSolved } from '../../../utils/games/crossword.js';
+import { t } from '../../../i18n/index.js';
 
 /**
  * Crucigrama con las palabras de la bóveda. Pistas: el significado (o la frase de ejemplo con la
@@ -100,14 +101,14 @@ export default function CrosswordGame({ entries, onResult, onBack }) {
 
   if (!puzzle.clues.length) {
     return (
-      <GameShell icon="✏️" title="Crucigrama" onBack={onBack}>
-        <p className="text-sm text-slate-300">No se pudo armar un crucigrama con estas palabras. Prueba con otras o añade más a tu bóveda.</p>
+      <GameShell icon="✏️" title={t('Crucigrama')} onBack={onBack}>
+        <p className="text-sm text-slate-300">{t('No se pudo armar un crucigrama con estas palabras. Prueba con otras o añade más a tu bóveda.')}</p>
       </GameShell>
     );
   }
 
   return (
-    <GameShell icon="✏️" title="Crucigrama" subtitle={`${solved.length}/${puzzle.clues.length} resueltas`} onBack={onBack} onRestart={restart}>
+    <GameShell icon="✏️" title={t('Crucigrama')} subtitle={t('{solved}/{total} resueltas', { solved: solved.length, total: puzzle.clues.length })} onBack={onBack} onRestart={restart}>
       {active && !done && (
         <div className="sticky top-0 z-10 rounded-xl border border-amber-400/40 bg-slate-900/95 p-3 text-sm backdrop-blur">
           <span className="font-black text-amber-300">{active.number} {active.direction === 'across' ? '→' : '↓'}</span>{' '}
@@ -150,7 +151,7 @@ export default function CrosswordGame({ entries, onResult, onBack }) {
                       if (position > 0) focusCell(cells[position - 1][0], cells[position - 1][1]);
                     }
                   }}
-                  aria-label={`Casilla ${r + 1}, ${c + 1}`}
+                  aria-label={t('Casilla {row}, {col}', { row: r + 1, col: c + 1 })}
                   autoCapitalize="characters"
                   autoComplete="off"
                   autoCorrect="off"
@@ -169,20 +170,20 @@ export default function CrosswordGame({ entries, onResult, onBack }) {
 
       {done ? (
         <GameOver
-          title="¡Crucigrama resuelto!"
-          detail={revealed.length ? `${puzzle.clues.length - revealed.length} de ${puzzle.clues.length} sin ayuda.` : 'Todas sin ayuda. 💪'}
+          title={t('¡Crucigrama resuelto!')}
+          detail={revealed.length ? t('{count} de {total} sin ayuda.', { count: puzzle.clues.length - revealed.length, total: puzzle.clues.length }) : t('Todas sin ayuda. 💪')}
           onRestart={restart}
           onBack={onBack}
         />
       ) : (
         <>
           <div className="flex gap-2">
-            <button type="button" onClick={() => setChecked(true)} className={`${gameButton} flex-1`}>Comprobar</button>
-            <button type="button" onClick={revealActive} className={gameSecondaryButton}>Revelar palabra</button>
+            <button type="button" onClick={() => setChecked(true)} className={`${gameButton} flex-1`}>{t('Comprobar')}</button>
+            <button type="button" onClick={revealActive} className={gameSecondaryButton}>{t('Revelar palabra')}</button>
           </div>
           {['across', 'down'].map((direction) => (
             <section key={direction} className="flex flex-col gap-1.5 rounded-2xl border border-slate-800 bg-slate-900 p-3">
-              <h3 className="text-xs font-black uppercase tracking-wide text-slate-400">{direction === 'across' ? 'Horizontales →' : 'Verticales ↓'}</h3>
+              <h3 className="text-xs font-black uppercase tracking-wide text-slate-400">{direction === 'across' ? t('Horizontales →') : t('Verticales ↓')}</h3>
               {puzzle.clues.map((clue, index) => (clue.direction !== direction ? null : (
                 <button
                   key={`${clue.number}-${direction}`}

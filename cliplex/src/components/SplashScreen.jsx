@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { t } from '../i18n/index.js';
 
 // Animación de entrada con el logo (unos 2,7 s). La app se monta debajo a la vez, así que el
 // primer video ya se está cargando mientras se ve. Se puede saltar tocando la pantalla y no se
@@ -66,7 +67,7 @@ export default function SplashScreen() {
           <span key={index} style={{ animationDelay: `${1050 + index * 70}ms` }}>{letter}</span>
         ))}
       </div>
-      <p className="splash__tagline">Aprende idiomas con clips reales</p>
+      <p className="splash__tagline">{t('Aprende idiomas con clips reales')}</p>
     </div>
   );
 }

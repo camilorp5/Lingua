@@ -9,6 +9,7 @@ import {
   readClipboardImage,
   readPasteEvent
 } from '../../utils/clipboardImage.js';
+import { t } from '../../i18n/index.js';
 
 const SMALL_BUTTON = 'rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-amber-400 disabled:opacity-40';
 
@@ -25,7 +26,7 @@ function CardImagePicker({ wordEntry, lang, onSetImage }) {
 
   const applyClipboard = useCallback(async (content, { quiet = false } = {}) => {
     if (!content) {
-      if (!quiet) setMessage({ tone: 'error', text: 'No hay ninguna imagen copiada. En Google, mantén pulsada la imagen y elige «Copiar imagen».' });
+      if (!quiet) setMessage({ tone: 'error', text: t('No hay ninguna imagen copiada. En Google, mantén pulsada la imagen y elige «Copiar imagen».') });
       return false;
     }
     setBusy(true);
@@ -36,14 +37,14 @@ function CardImagePicker({ wordEntry, lang, onSetImage }) {
       } else if (await checkImageAddress(content.url)) {
         onSetImage({ url: content.url });
       } else {
-        setMessage({ tone: 'error', text: 'Esa dirección no es una imagen. Copia la imagen en sí («Copiar imagen»).' });
+        setMessage({ tone: 'error', text: t('Esa dirección no es una imagen. Copia la imagen en sí («Copiar imagen»).') });
         return false;
       }
       setAwaitingPaste(false);
-      setMessage({ tone: 'info', text: '✓ Imagen añadida' });
+      setMessage({ tone: 'info', text: `✓ ${t('Imagen añadida')}` });
       return true;
     } catch (error) {
-      setMessage({ tone: 'error', text: error.message || 'No se pudo usar la imagen.' });
+      setMessage({ tone: 'error', text: error.message || t('No se pudo usar la imagen.') });
       return false;
     } finally {
       setBusy(false);
@@ -57,15 +58,15 @@ function CardImagePicker({ wordEntry, lang, onSetImage }) {
       setMessage({
         tone: 'error',
         text: error.code === 'unsupported'
-          ? 'Tu navegador no deja leer el portapapeles con un botón: pega con Ctrl/Cmd+V o mantén pulsado y «Pegar».'
-          : 'Permite el acceso al portapapeles para pegar la imagen.'
+          ? t('Tu navegador no deja leer el portapapeles con un botón: pega con Ctrl/Cmd+V o mantén pulsado y «Pegar».')
+          : t('Permite el acceso al portapapeles para pegar la imagen.')
       });
     }
   }
 
   function openGoogle() {
     setAwaitingPaste(true);
-    setMessage({ tone: 'info', text: 'Mantén pulsada la imagen que te guste, elige «Copiar imagen» y vuelve: se pegará aquí.' });
+    setMessage({ tone: 'info', text: t('Mantén pulsada la imagen que te guste, elige «Copiar imagen» y vuelve: se pegará aquí.') });
     window.open(googleImagesUrl(wordEntry.word), '_blank', 'noopener');
   }
 
@@ -112,11 +113,11 @@ function CardImagePicker({ wordEntry, lang, onSetImage }) {
         {image ? (
           <img src={image.src} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
         ) : (
-          <span className="px-1 text-center text-[10px] text-slate-500">{busy ? 'Añadiendo…' : chosen?.hidden ? 'Sin imagen' : 'Aún no tiene imagen'}</span>
+          <span className="px-1 text-center text-[10px] text-slate-500">{busy ? t('Añadiendo…') : chosen?.hidden ? t('Sin imagen') : t('Aún no tiene imagen')}</span>
         )}
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">Imagen de referencia</span>
+        <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">{t('Imagen de referencia')}</span>
         <div className="flex flex-wrap gap-1.5">
           <button type="button" onClick={openGoogle} className={SMALL_BUTTON}>🔎 Google</button>
           <button
@@ -125,19 +126,19 @@ function CardImagePicker({ wordEntry, lang, onSetImage }) {
             disabled={busy}
             className={awaitingPaste ? 'animate-pulse rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-black text-black' : SMALL_BUTTON}
           >
-            📋 Pegar
+            📋 {t('Pegar')}
           </button>
           <label className={`${SMALL_BUTTON} cursor-pointer`}>
-            📷 Subir
+            📷 {t('Subir')}
             <input type="file" accept="image/*" onChange={upload} className="hidden" />
           </label>
           {custom && (hasDefault || !chosen?.hidden) && (
             <button type="button" onClick={() => onSetImage(null)} className={SMALL_BUTTON}>
-              {hasDefault ? '↺ La de Lingua' : '🚫 Quitar'}
+              {hasDefault ? `↺ ${t('La de Lingua')}` : `🚫 ${t('Quitar')}`}
             </button>
           )}
           {!custom && image && (
-            <button type="button" onClick={() => onSetImage({ hidden: true })} className={SMALL_BUTTON}>🚫 Quitar</button>
+            <button type="button" onClick={() => onSetImage({ hidden: true })} className={SMALL_BUTTON}>🚫 {t('Quitar')}</button>
           )}
         </div>
         {message && (
@@ -174,7 +175,7 @@ function CardForm({ wordEntry, lang, onSave, onCancel, onSetImage }) {
       {onSetImage && <CardImagePicker wordEntry={wordEntry} lang={lang} onSetImage={onSetImage} />}
       <div className="flex flex-col gap-1">
         <label htmlFor={`${id}-front`} className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-          Cara frontal · palabra
+          {t('Cara frontal · palabra')}
         </label>
         <input
           id={`${id}-front`}
@@ -187,7 +188,7 @@ function CardForm({ wordEntry, lang, onSave, onCancel, onSetImage }) {
       </div>
       <div className="flex flex-col gap-1">
         <label htmlFor={`${id}-meaning`} className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">
-          Cara trasera · significado
+          {t('Cara trasera · significado')}
         </label>
         <textarea
           id={`${id}-meaning`}
@@ -195,13 +196,13 @@ function CardForm({ wordEntry, lang, onSave, onCancel, onSetImage }) {
           onChange={update('meaning')}
           rows={2}
           maxLength={300}
-          placeholder="¿Qué significa?"
+          placeholder={t('¿Qué significa?')}
           className={`${FIELD_CLASS} resize-none`}
         />
       </div>
       <div className="flex flex-col gap-1">
         <label htmlFor={`${id}-example`} className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">
-          Cara trasera · frase de ejemplo
+          {t('Cara trasera · frase de ejemplo')}
         </label>
         <textarea
           id={`${id}-example`}
@@ -209,7 +210,7 @@ function CardForm({ wordEntry, lang, onSave, onCancel, onSetImage }) {
           onChange={update('example')}
           rows={2}
           maxLength={300}
-          placeholder={`Una frase usando "${wordEntry.word}"`}
+          placeholder={t('Una frase usando «{word}»', { word: wordEntry.word })}
           className={`${FIELD_CLASS} resize-none`}
         />
       </div>
@@ -219,13 +220,13 @@ function CardForm({ wordEntry, lang, onSave, onCancel, onSetImage }) {
           onClick={onCancel}
           className="rounded-xl border border-slate-700 px-3 py-2 text-xs font-bold text-slate-300 hover:bg-slate-800"
         >
-          Cancelar
+          {t('Cancelar')}
         </button>
         <button
           type="submit"
           className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-black hover:bg-amber-300"
         >
-          Guardar
+          {t('Guardar')}
         </button>
       </div>
     </form>
@@ -242,7 +243,7 @@ export default function FlashcardEditor({ words, lang, getCardStatus, editingKey
   }, [savedKey]);
 
   return (
-    <ul className="flex flex-col gap-2" aria-label="Tarjetas de la bóveda">
+    <ul className="flex flex-col gap-2" aria-label={t('Tarjetas de la bóveda')}>
       {words.map((wordEntry) => {
         const key = getWordKey(wordEntry);
         const content = getCardContent(wordEntry);
@@ -256,25 +257,25 @@ export default function FlashcardEditor({ words, lang, getCardStatus, editingKey
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-bold text-white">{content.front}</p>
                 <p className={`truncate text-xs ${content.meaning ? 'text-slate-400' : 'italic text-slate-600'}`}>
-                  {content.meaning || (isGenerating ? '✨ Generando significado…' : 'Sin significado')}
+                  {content.meaning || (isGenerating ? `✨ ${t('Generando significado…')}` : t('Sin significado'))}
                 </p>
                 <p className={`truncate text-xs italic ${content.example ? 'text-slate-500' : 'text-slate-600'}`}>
-                  {content.example ? `“${content.example}”` : isGenerating ? 'Generando ejemplo…' : 'Sin frase de ejemplo'}
+                  {content.example ? `“${content.example}”` : isGenerating ? t('Generando ejemplo…') : t('Sin frase de ejemplo')}
                 </p>
               </div>
               {savedKey === key && (
                 <span role="status" className="shrink-0 self-center text-[11px] font-bold text-emerald-400">
-                  ✓ Guardado
+                  ✓ {t('Guardado')}
                 </span>
               )}
               {!isEditing && (
                 <button
                   type="button"
                   onClick={() => onEditingKeyChange(key)}
-                  aria-label={`Editar la tarjeta de ${wordEntry.word}`}
+                  aria-label={t('Editar la tarjeta de {word}', { word: wordEntry.word })}
                   className="shrink-0 rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-amber-400 hover:text-amber-300"
                 >
-                  ✏️ Editar
+                  ✏️ {t('Editar')}
                 </button>
               )}
             </div>

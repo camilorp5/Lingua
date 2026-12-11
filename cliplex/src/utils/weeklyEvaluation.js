@@ -2,6 +2,8 @@
 // Funciones puras (sin React ni almacenamiento), para poder probarlas con `node --test`.
 import { getCardContent, getWordKey } from './flashcards.js';
 import { containsHangul } from '../../shared/hangul.js';
+import { t, tk } from '../i18n/index.js';
+import { hideWordInText } from './games/hideWord.js';
 
 // Duración de la prueba: ~30 s por pregunta, entre 10 y 45 minutos (se evalúan todas las
 // palabras que tocan esa semana, así que el tamaño varía).
@@ -35,17 +37,18 @@ export const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 export const GREEN_THRESHOLD = 0.8;
 export const YELLOW_THRESHOLD = 0.5;
 
-export const WEEKDAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+// Textos en español marcados con tk(): se traducen al mostrarlos con t().
+export const WEEKDAYS = [tk('Domingo'), tk('Lunes'), tk('Martes'), tk('Miércoles'), tk('Jueves'), tk('Viernes'), tk('Sábado')];
 
 export const QUESTION_TYPE_LABELS = {
-  'true-false': 'Verdadero o falso',
-  'multiple-choice': 'Opción múltiple',
-  'reverse-choice': 'Elige el significado',
-  matching: 'Empareja',
-  listening: 'Listening',
-  speaking: 'Speaking',
-  'fill-blank': 'Completa la frase',
-  unscramble: 'Ordena las letras'
+  'true-false': tk('Verdadero o falso'),
+  'multiple-choice': tk('Opción múltiple'),
+  'reverse-choice': tk('Elige el significado'),
+  matching: tk('Empareja'),
+  listening: tk('Listening'),
+  speaking: tk('Speaking'),
+  'fill-blank': tk('Completa la frase'),
+  unscramble: tk('Ordena las letras')
 };
 
 // --- Horario semanal ---------------------------------------------------------
@@ -307,7 +310,8 @@ function toItem(entry) {
   return {
     key: getWordKey(entry),
     word: entry.word.trim(),
-    meaning: content.meaning.trim(),
+    // Sin la palabra dentro: el significado se usa como pista y como opción.
+    meaning: hideWordInText(content.meaning, entry.word),
     blank: createBlank(content.example, entry.word)
   };
 }
@@ -500,6 +504,6 @@ export function toStoredWordResults(perWord, evaluatedAt, { previous = {}, weekS
 
 /** Texto corto para la próxima evaluación de una palabra. */
 export function describeInterval(intervalWeeks) {
-  if (!intervalWeeks || intervalWeeks <= 1) return 'la próxima semana';
-  return `en ${intervalWeeks} semanas`;
+  if (!intervalWeeks || intervalWeeks <= 1) return t('la próxima semana');
+  return t('en {weeks} semanas', { weeks: intervalWeeks });
 }

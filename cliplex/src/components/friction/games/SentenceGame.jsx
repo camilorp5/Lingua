@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import GameShell, { GameOver, gameButton, gameSecondaryButton } from './GameShell.jsx';
 import { createRandom } from '../../../utils/games/gameWords.js';
 import { isSentenceOrderCorrect, scrambleSentence } from '../../../utils/games/miniGames.js';
+import { t } from '../../../i18n/index.js';
 
 const ROUNDS = 5;
 
@@ -17,7 +18,8 @@ export default function SentenceGame({ entries, onResult, onBack, onPlaySentence
   const [result, setResult] = useState(null);
   const [score, setScore] = useState(0);
   const entry = rounds[round];
-  const tokens = useMemo(() => (entry ? scrambleSentence(entry.example, createRandom(seed + round)) : []), [entry, round, seed]);
+  // Mezcla determinista (misma semilla → mismo orden): se puede recalcular en cada render.
+  const tokens = entry ? scrambleSentence(entry.example, createRandom(seed + round)) : [];
   const finished = round >= rounds.length;
   const available = tokens.filter((token) => !chosen.some((item) => item.id === token.id));
 
@@ -44,12 +46,12 @@ export default function SentenceGame({ entries, onResult, onBack, onPlaySentence
   }
 
   return (
-    <GameShell icon="🧱" title="Ordena la frase" subtitle={finished ? 'Partida terminada' : `Frase ${round + 1} de ${rounds.length}`} onBack={onBack} onRestart={restart}>
+    <GameShell icon="🧱" title={t('Ordena la frase')} subtitle={finished ? t('Partida terminada') : t('Frase {n} de {total}', { n: round + 1, total: rounds.length })} onBack={onBack} onRestart={restart}>
       {finished ? (
-        <GameOver title={`${score} de ${rounds.length} frases correctas`} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('{score} de {total} frases correctas', { score, total: rounds.length })} onRestart={restart} onBack={onBack} />
       ) : (
         <section className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
-          <p className="text-xs text-slate-400">Frase con <strong className="text-amber-300">{entry.word}</strong>. Toca las palabras en orden.</p>
+          <p className="text-xs text-slate-400">{t('Frase con')} <strong className="text-amber-300">{entry.word}</strong>. {t('Toca las palabras en orden.')}</p>
           <div className="flex min-h-16 flex-wrap content-start gap-1.5 rounded-xl border border-dashed border-slate-700 bg-slate-950 p-2">
             {chosen.map((token) => (
               <button
@@ -79,14 +81,14 @@ export default function SentenceGame({ entries, onResult, onBack, onPlaySentence
           {result ? (
             <>
               <p className={`text-sm font-bold ${result === 'correct' ? 'text-emerald-300' : 'text-rose-300'}`}>
-                {result === 'correct' ? '✅ ¡Exacto!' : '❌ Así es:'} <span className="font-normal text-slate-200">“{entry.example}”</span>
+                {result === 'correct' ? `✅ ${t('¡Exacto!')}` : `❌ ${t('Así es:')}`} <span className="font-normal text-slate-200">“{entry.example}”</span>
               </p>
-              <button type="button" onClick={next} className={gameButton}>{round + 1 < rounds.length ? 'Siguiente →' : 'Ver resultado'}</button>
+              <button type="button" onClick={next} className={gameButton}>{round + 1 < rounds.length ? t('Siguiente →') : t('Ver resultado')}</button>
             </>
           ) : (
             <div className="flex gap-2">
-              <button type="button" onClick={() => setChosen([])} className={gameSecondaryButton}>Borrar</button>
-              <button type="button" onClick={check} disabled={available.length > 0} className={`${gameButton} flex-1`}>Comprobar</button>
+              <button type="button" onClick={() => setChosen([])} className={gameSecondaryButton}>{t('Borrar')}</button>
+              <button type="button" onClick={check} disabled={available.length > 0} className={`${gameButton} flex-1`}>{t('Comprobar')}</button>
             </div>
           )}
         </section>

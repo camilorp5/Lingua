@@ -1,6 +1,6 @@
 // Lógica de los juegos pequeños de Fricción: ahorcado, memorama, ordenar la frase y dictado.
 // Funciones puras.
-import { normalizeGuess, shuffle, toCells, toGridForm } from './gameWords.js';
+import { getClue, normalizeGuess, shuffle, toCells, toGridForm } from './gameWords.js';
 
 // --- Ahorcado ---------------------------------------------------------------
 
@@ -40,7 +40,7 @@ export const ALPHABETS = {
 export function buildMemoryDeck(entries, random = Math.random) {
   return shuffle(entries.flatMap((entry) => [
     { id: `${entry.key}:word`, pairKey: entry.key, kind: 'word', text: entry.word },
-    { id: `${entry.key}:meaning`, pairKey: entry.key, kind: 'meaning', text: entry.meaning }
+    { id: `${entry.key}:meaning`, pairKey: entry.key, kind: 'meaning', text: getClue(entry) }
   ]), random);
 }
 

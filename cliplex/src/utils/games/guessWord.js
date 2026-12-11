@@ -1,6 +1,8 @@
 // "Adivina la palabra": escalera de pistas de la más difícil a la más fácil. Funciones puras,
 // probadas en server/tests/games.test.js.
 import { blankWordInSentence, toCells } from './gameWords.js';
+import { hideWordInText, revealsWord } from './hideWord.js';
+import { t } from '../../i18n/index.js';
 
 // Puntos según cuántas pistas se han visto (la 1.ª vale 10; cuantas más, menos).
 export const POINTS_BY_CLUES = [10, 8, 6, 5, 4, 3, 2, 1];
@@ -13,9 +15,9 @@ export function getGuessPoints(cluesShown) {
 /** Dificultad de la pista actual, para mostrarla. */
 export function getClueLevel(index, total) {
   const ratio = total > 1 ? index / (total - 1) : 1;
-  if (ratio < 0.34) return 'Difícil';
-  if (ratio < 0.67) return 'Media';
-  return 'Fácil';
+  if (ratio < 0.34) return 'hard';
+  if (ratio < 0.67) return 'medium';
+  return 'easy';
 }
 
 function letterPattern(word, revealEvery = 3) {
@@ -29,12 +31,6 @@ function letterPattern(word, revealEvery = 3) {
   }).join(' ');
 }
 
-function hideWord(text, word) {
-  if (!text) return '';
-  const blanked = blankWordInSentence(text, word);
-  if (blanked) return blanked;
-  return text.toLocaleLowerCase().includes(word.toLocaleLowerCase()) ? '' : text;
-}
 
 /**
  * Pistas en orden (difícil → fácil): asociaciones, categoría, sinónimos/contrario, definición,
@@ -49,17 +45,24 @@ export function buildClueLadder(entry, clues = null) {
     const value = String(text || '').trim();
     if (value) ladder.push({ type, label, text: value });
   };
-  if (clues?.associations?.length) add('associations', 'Se relaciona con', clues.associations.join(' · '));
-  add('category', 'Qué es', clues?.category);
+  // Las pistas guardadas también se revisan aquí: ninguna puede contener la palabra.
+  const hide = (text) => hideWordInText(text, word);
+  const safeList = (items) => (Array.isArray(items) ? items : []).filter((item) => item && !revealsWord(item, word));
+  const associations = safeList(clues?.associations);
+  const synonyms = safeList(clues?.synonyms);
+  const opposite = clues?.opposite && !revealsWord(clues.opposite, word) ? clues.opposite : '';
+  if (associations.length) add('associations', t('Se relaciona con'), associations.join(' · '));
+  add('category', t('Qué es'), hide(clues?.category));
   const similar = [
-    clues?.synonyms?.length ? `Parecido a: ${clues.synonyms.join(', ')}` : '',
-    clues?.opposite ? `Lo contrario de: ${clues.opposite}` : ''
+    synonyms.length ? t('Parecido a: {words}', { words: synonyms.join(', ') }) : '',
+    opposite ? t('Lo contrario de: {word}', { word: opposite }) : ''
   ].filter(Boolean).join(' · ');
-  add('synonyms', 'Sinónimos', similar);
-  add('definition', 'Definición', clues?.definition || hideWord(entry.meaning, word));
-  add('sentence', 'En una frase', clues?.sentence || blankWordInSentence(entry.example, word));
+  add('synonyms', t('Sinónimos'), similar);
+  add('definition', t('Definición'), hide(clues?.definition) || hide(entry.meaning));
+  const sentence = hide(clues?.sentence);
+  add('sentence', t('En una frase'), (sentence.includes('___') && sentence) || blankWordInSentence(entry.example, word) || (hide(entry.example).includes('___') ? hide(entry.example) : ''));
   const cells = toCells(word.normalize('NFC')).filter((cell) => /[\p{L}\p{N}]/u.test(cell));
-  add('letters', 'Letras', `${cells.length} letras · empieza por «${cells[0]?.toLocaleUpperCase() || '?'}»`);
-  add('pattern', 'Casi la tienes', letterPattern(word));
+  add('letters', t('Letras'), t('{count} letras · empieza por «{first}»', { count: cells.length, first: cells[0]?.toLocaleUpperCase() || '?' }));
+  add('pattern', t('Casi la tienes'), letterPattern(word));
   return ladder;
 }

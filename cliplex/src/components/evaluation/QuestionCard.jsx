@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { OPTION_LETTERS, QUESTION_TYPE_LABELS } from '../../utils/weeklyEvaluation.js';
+import { t } from '../../i18n/index.js';
+import T from '../../i18n/T.jsx';
 
 const inputClass = 'w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white focus:border-amber-400 focus:outline-none';
 
@@ -51,7 +53,7 @@ function SpeakingAnswer({ question, value, onChange, speechLang }) {
   function listen() {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      setError('Tu navegador no reconoce voz.');
+      setError(t('Tu navegador no reconoce voz.'));
       return;
     }
     recognitionRef.current?.abort?.();
@@ -67,7 +69,7 @@ function SpeakingAnswer({ question, value, onChange, speechLang }) {
     recognition.onend = () => setIsListening(false);
     recognition.onerror = (event) => {
       setIsListening(false);
-      setError(`No se pudo escuchar (${event.error}).`);
+      setError(t('No se pudo escuchar ({error}).', { error: event.error }));
     };
     recognition.onresult = (event) => {
       // Se guardan todas las alternativas: basta con que una contenga la palabra.
@@ -80,7 +82,7 @@ function SpeakingAnswer({ question, value, onChange, speechLang }) {
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm text-slate-300">
-        Pronuncia en voz alta: <strong className="text-2xl font-black text-white">{question.word}</strong>
+        {t('Pronuncia en voz alta:')} <strong className="text-2xl font-black text-white">{question.word}</strong>
       </p>
       {question.meaning && <p className="text-xs italic text-slate-400">{question.meaning}</p>}
       <button
@@ -89,9 +91,9 @@ function SpeakingAnswer({ question, value, onChange, speechLang }) {
         disabled={isListening}
         className="rounded-xl bg-indigo-600 py-2.5 text-sm font-black text-white hover:bg-indigo-500 disabled:opacity-60"
       >
-        {isListening ? '🎙️ Escuchando…' : value ? '🎙️ Repetir' : '🎙️ Hablar'}
+        🎙️ {t(isListening ? 'Escuchando…' : value ? 'Repetir' : 'Hablar')}
       </button>
-      {value && <p className="text-xs text-slate-400">Entendí: “{value.split(' | ')[0]}”</p>}
+      {value && <p className="text-xs text-slate-400">{t('Entendí: “{text}”', { text: value.split(' | ')[0] })}</p>}
       {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
     </div>
   );
@@ -138,12 +140,12 @@ export default function QuestionCard({ question, value, onChange, onPlayWord, sp
     case 'true-false':
       prompt = (
         <p className="text-sm text-slate-300">
-          ¿<strong className="text-white">{question.word}</strong> significa “{question.statement}”?
+          <T k="¿{word} significa “{statement}”?" vars={{ word: <strong className="text-white">{question.word}</strong>, statement: question.statement }} />
         </p>
       );
       answer = (
         <div className="grid grid-cols-2 gap-2">
-          {[[true, '✅ Verdadero'], [false, '❌ Falso']].map(([option, label]) => (
+          {[[true, `✅ ${t('Verdadero')}`], [false, `❌ ${t('Falso')}`]].map(([option, label]) => (
             <button
               key={label}
               type="button"
@@ -160,31 +162,31 @@ export default function QuestionCard({ question, value, onChange, onPlayWord, sp
       );
       break;
     case 'multiple-choice':
-      prompt = <p className="text-sm text-slate-300">¿Qué palabra significa “<strong className="text-white">{question.meaning}</strong>”?</p>;
+      prompt = <p className="text-sm text-slate-300"><T k="¿Qué palabra significa “{meaning}”?" vars={{ meaning: <strong className="text-white">{question.meaning}</strong> }} /></p>;
       answer = <OptionList options={question.options} value={value} onChange={onChange} />;
       break;
     case 'reverse-choice':
-      prompt = <p className="text-sm text-slate-300">¿Qué significa <strong className="text-xl text-white">{question.word}</strong>?</p>;
+      prompt = <p className="text-sm text-slate-300"><T k="¿Qué significa {word}?" vars={{ word: <strong className="text-xl text-white">{question.word}</strong> }} /></p>;
       answer = <OptionList options={question.options} value={value} onChange={onChange} />;
       break;
     case 'matching':
-      prompt = <p className="text-sm text-slate-300">Empareja cada palabra con su significado.</p>;
+      prompt = <p className="text-sm text-slate-300">{t('Empareja cada palabra con su significado.')}</p>;
       answer = <MatchingAnswer question={question} value={value} onChange={onChange} />;
       break;
     case 'listening':
       prompt = (
         <div className="flex flex-col gap-2">
-          <p className="text-sm text-slate-300">Escucha la palabra y escríbela.</p>
+          <p className="text-sm text-slate-300">{t('Escucha la palabra y escríbela.')}</p>
           <button
             type="button"
             onClick={() => onPlayWord(question.word)}
             className="rounded-xl bg-indigo-600 py-3 text-sm font-black text-white hover:bg-indigo-500"
           >
-            🔊 Escuchar
+            🔊 {t('Escuchar')}
           </button>
         </div>
       );
-      answer = <TextAnswer value={value} onChange={onChange} placeholder="Escribe lo que oíste" />;
+      answer = <TextAnswer value={value} onChange={onChange} placeholder={t('Escribe lo que oíste')} />;
       break;
     case 'speaking':
       answer = <SpeakingAnswer question={question} value={value} onChange={onChange} speechLang={speechLang} />;
@@ -193,29 +195,29 @@ export default function QuestionCard({ question, value, onChange, onPlayWord, sp
       prompt = (
         <div className="flex flex-col gap-1">
           <p className="text-base font-semibold text-white">“{question.sentence}”</p>
-          {question.hint && <p className="text-xs italic text-slate-400">Pista: {question.hint}</p>}
+          {question.hint && <p className="text-xs italic text-slate-400">{t('Pista:')} {question.hint}</p>}
         </div>
       );
-      answer = <TextAnswer value={value} onChange={onChange} placeholder="Palabra que falta" />;
+      answer = <TextAnswer value={value} onChange={onChange} placeholder={t('Palabra que falta')} />;
       break;
     case 'unscramble':
       prompt = (
         <div className="flex flex-col gap-1">
-          <p className="text-sm text-slate-300">Ordena las letras para formar la palabra.</p>
+          <p className="text-sm text-slate-300">{t('Ordena las letras para formar la palabra.')}</p>
           <p className="text-2xl font-black uppercase tracking-[0.3em] text-amber-300">{question.letters}</p>
-          {question.hint && <p className="text-xs italic text-slate-400">Pista: {question.hint}</p>}
+          {question.hint && <p className="text-xs italic text-slate-400">{t('Pista:')} {question.hint}</p>}
         </div>
       );
-      answer = <TextAnswer value={value} onChange={onChange} placeholder="Palabra" />;
+      answer = <TextAnswer value={value} onChange={onChange} placeholder={t('Palabra')} />;
       break;
     default:
-      prompt = <p className="text-sm text-slate-400">Pregunta no disponible.</p>;
+      prompt = <p className="text-sm text-slate-400">{t('Pregunta no disponible.')}</p>;
   }
 
   return (
     <section className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
       <span className="text-[10px] font-bold uppercase tracking-widest text-amber-400">
-        {QUESTION_TYPE_LABELS[question.type] || question.type}
+        {QUESTION_TYPE_LABELS[question.type] ? t(QUESTION_TYPE_LABELS[question.type]) : question.type}
       </span>
       {prompt}
       {answer}

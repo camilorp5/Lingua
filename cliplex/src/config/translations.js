@@ -203,7 +203,7 @@ export const UI_TRANSLATIONS = {
     appTitle: 'Lingua',
     subtitle: 'Sprachen lernen mit echten Reels',
     immersion: 'Immersion',
-    friction: 'Frequenz',
+    friction: 'Reibung',
     srs: 'SRS Wiederholung',
     vault: 'Tresor',
     import: 'Importieren',

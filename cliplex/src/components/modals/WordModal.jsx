@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { lookupWord } from '../../services/apiClient.js';
+import { t } from '../../i18n/index.js';
 
 export default function WordModal({ selection, uiLang, translations, fallbackMeaning, onClose, onPlay, onSave }) {
   const [definition, setDefinition] = useState(fallbackMeaning || '');
@@ -35,14 +36,14 @@ export default function WordModal({ selection, uiLang, translations, fallbackMea
         <div className="flex justify-between items-center">
           <div>
             <h2 id="word-modal-title" className="text-2xl font-black text-amber-300">{selection.word}</h2>
-            <p className="text-xs text-slate-400 font-mono">Significado en contexto</p>
+            <p className="text-xs text-slate-400 font-mono">{t('Significado en contexto')}</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close dictionary" className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 font-bold">
             ✕
           </button>
         </div>
         <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-          <p className="text-sm text-slate-200">{definition || 'Buscando significado…'}</p>
+          <p className="text-sm text-slate-200">{definition || t('Buscando significado…')}</p>
           {error && <p role="alert" className="text-xs text-rose-300 mt-2">{error}</p>}
         </div>
         <div className="flex gap-2">

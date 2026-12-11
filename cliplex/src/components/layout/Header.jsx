@@ -1,4 +1,5 @@
 import { LANGUAGES, UI_LANGUAGES } from '../../config/languages.js';
+import { t } from '../../i18n/index.js';
 
 export default function Header({
   targetLang,
@@ -24,8 +25,8 @@ export default function Header({
           <button
             type="button"
             onClick={onOpenProgress}
-            title={`Meta diaria: ${progress.todayPoints}/${progress.goal} · racha de ${progress.streak} ${progress.streak === 1 ? 'día' : 'días'}`}
-            aria-label={`Progreso de hoy ${progress.todayPoints} de ${progress.goal}, racha de ${progress.streak} días`}
+            title={t(progress.streak === 1 ? 'Meta diaria: {points}/{goal} · racha de {streak} día' : 'Meta diaria: {points}/{goal} · racha de {streak} días', { points: progress.todayPoints, goal: progress.goal, streak: progress.streak })}
+            aria-label={t('Progreso de hoy {points} de {goal}, racha de {streak} días', { points: progress.todayPoints, goal: progress.goal, streak: progress.streak })}
             className={`flex shrink-0 items-center gap-1 rounded-lg border px-1.5 py-1 text-[11px] font-black tabular-nums ${
               goalReached ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300' : 'border-slate-700 bg-slate-800 text-slate-200'
             }`}

@@ -3,13 +3,15 @@ import GameShell, { GameOver, gameButton, gameSecondaryButton } from './GameShel
 import { fetchWordClues } from '../../../services/apiClient.js';
 import { gradeDictation } from '../../../utils/games/miniGames.js';
 import { buildClueLadder, getClueLevel, getGuessPoints } from '../../../utils/games/guessWord.js';
+import { t, tk } from '../../../i18n/index.js';
 
 const ROUNDS = 5;
 const LEVEL_STYLES = {
-  Difícil: 'bg-rose-500/20 text-rose-200',
-  Media: 'bg-amber-500/20 text-amber-200',
-  Fácil: 'bg-emerald-500/20 text-emerald-200'
+  hard: 'bg-rose-500/20 text-rose-200',
+  medium: 'bg-amber-500/20 text-amber-200',
+  easy: 'bg-emerald-500/20 text-emerald-200'
 };
+const LEVEL_LABELS = { hard: tk('Pista difícil'), medium: tk('Pista media'), easy: tk('Pista fácil') };
 
 /**
  * Adivina la palabra: empieza con la pista más difícil (palabras relacionadas) y, al pedir otra
@@ -99,26 +101,26 @@ export default function GuessWordGame({ entries, lang, onResult, onBack, onPlayW
   return (
     <GameShell
       icon="🕵️"
-      title="Adivina la palabra"
-      subtitle={finished ? 'Partida terminada' : `Palabra ${round + 1} de ${rounds.length} · ${total} puntos`}
+      title={t('Adivina la palabra')}
+      subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total} · {points} puntos', { n: round + 1, total: rounds.length, points: total })}
       onBack={onBack}
       onRestart={restart}
     >
       {finished ? (
-        <GameOver title={`${total} puntos`} detail={`Máximo posible: ${rounds.length * 10}.`} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('{points} puntos', { points: total })} detail={t('Máximo posible: {max}.', { max: rounds.length * 10 })} onRestart={restart} onBack={onBack} />
       ) : !loaded ? (
         <section className="flex flex-col items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center">
           <span className="animate-pulse text-3xl">🕵️</span>
-          <p className="text-sm text-slate-300">Preparando las pistas…</p>
+          <p className="text-sm text-slate-300">{t('Preparando las pistas…')}</p>
         </section>
       ) : (
         <section className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
           <div className="flex items-center justify-between gap-2">
             <span className={`rounded-full px-2.5 py-1 text-[11px] font-black uppercase tracking-wide ${LEVEL_STYLES[level]}`}>
-              Pista {level.toLocaleLowerCase()}
+              {t(LEVEL_LABELS[level])}
             </span>
             {!outcome && (
-              <span className="text-[11px] font-bold text-slate-400">Vale {getGuessPoints(shown)} pts</span>
+              <span className="text-[11px] font-bold text-slate-400">{t('Vale {points} pts', { points: getGuessPoints(shown) })}</span>
             )}
           </div>
 
@@ -135,23 +137,23 @@ export default function GuessWordGame({ entries, lang, onResult, onBack, onPlayW
           </ol>
 
           {misses.length > 0 && !outcome && (
-            <p className="text-xs text-rose-300">No es: {misses.map((miss) => `«${miss}»`).join(', ')}</p>
+            <p className="text-xs text-rose-300">{t('No es:')} {misses.map((miss) => `«${miss}»`).join(', ')}</p>
           )}
 
           {outcome ? (
             <>
               <div className={`rounded-xl p-3 text-center ${outcome.result === 'gave-up' ? 'bg-rose-500/10' : 'bg-emerald-500/10'}`}>
                 <p className="text-xs text-slate-300">
-                  {outcome.result === 'gave-up' ? 'La palabra era' : outcome.result === 'accents' ? '¡Bien! Ojo con las tildes:' : `¡Correcto! +${outcome.points} puntos`}
+                  {outcome.result === 'gave-up' ? t('La palabra era') : outcome.result === 'accents' ? t('¡Bien! Ojo con las tildes:') : t('¡Correcto! +{points} puntos', { points: outcome.points })}
                 </p>
                 <p className="mt-1 text-2xl font-black text-white">{entry.word}</p>
-                {outcome.result === 'accents' && <p className="text-xs font-bold text-emerald-300">+{outcome.points} puntos</p>}
+                {outcome.result === 'accents' && <p className="text-xs font-bold text-emerald-300">{t('+{points} puntos', { points: outcome.points })}</p>}
                 {entry.meaning && <p className="mt-2 text-xs text-slate-400">{entry.meaning}</p>}
               </div>
               <div className="flex gap-2">
                 {onPlayWord && <button type="button" onClick={() => onPlayWord(entry.word)} className={gameSecondaryButton}>🔊</button>}
                 <button type="button" onClick={next} className={`${gameButton} flex-1`}>
-                  {round + 1 < rounds.length ? 'Siguiente palabra →' : 'Ver resultado'}
+                  {round + 1 < rounds.length ? t('Siguiente palabra →') : t('Ver resultado')}
                 </button>
               </div>
             </>
@@ -161,20 +163,20 @@ export default function GuessWordGame({ entries, lang, onResult, onBack, onPlayW
                 <input
                   value={guess}
                   onChange={(event) => setGuess(event.target.value)}
-                  placeholder="Escribe la palabra"
+                  placeholder={t('Escribe la palabra')}
                   autoCapitalize="none"
                   autoCorrect="off"
                   autoComplete="off"
                   spellCheck={false}
                   className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-base font-bold text-white outline-none focus:border-amber-400"
                 />
-                <button type="submit" disabled={!guess.trim()} className={gameButton}>Adivinar</button>
+                <button type="submit" disabled={!guess.trim()} className={gameButton}>{t('Adivinar')}</button>
               </form>
               <div className="flex gap-2">
                 <button type="button" onClick={revealMore} disabled={shown >= ladder.length} className={`${gameSecondaryButton} flex-1`}>
-                  💡 Otra pista
+                  💡 {t('Otra pista')}
                 </button>
-                <button type="button" onClick={giveUp} className={gameSecondaryButton}>Me rindo</button>
+                <button type="button" onClick={giveUp} className={gameSecondaryButton}>{t('Me rindo')}</button>
               </div>
             </>
           )}
