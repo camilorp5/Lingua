@@ -21,7 +21,8 @@ import {
   listPronunciationWords
 } from './services/pronunciationAudio.js';
 import {
-  NOT_FOUND_CACHE_TTL_MS,
+  createNotFoundEntry,
+  createPartialEntry,
   getCachedSearchClips,
   getSearchCacheKey,
   getSearchEntries,
@@ -31,13 +32,19 @@ import {
   normalizeSearchWord,
   purgeSearchCacheForLanguage,
   purgeSearchCacheForWord,
+  shouldCompletePartial,
   topUpCachedSearch
 } from './cache/searchCache.js';
 import {
+  installOriginLogPrefix,
+  runWithOrigin,
+  sanitizeClientOrigin,
+  setOriginReason
+} from './services/executionOrigin.js';
+import {
   getCachedValue,
   initializeCacheStore,
-  setCachedValue,
-  updateCachedValue
+  setCachedValue
 } from './cache/cacheStore.js';
 import { createRateLimiter, getClientKey, sendRateLimited } from './security/rateLimit.js';
 import { isAcceptableWord } from './security/validation.js';
@@ -56,8 +63,17 @@ app.set('trust proxy', process.env.TRUST_PROXY === undefined ? 1 : Number(proces
 app.disable('x-powered-by');
 
 // La API no usa cookies ni sesiones, así que un CORS abierto no expone datos de nadie.
-app.use(cors());
+installOriginLogPrefix();
+
+// maxAge: el navegador recuerda el permiso de la cabecera X-Lingua-Origin (menos preflights).
+app.use(cors({ maxAge: 2 * 60 * 60 }));
 app.use(express.json({ limit: '100kb' }));
+
+// Cada petición lleva su origen en los logs: ruta + lo que la pidió en la app (X-Lingua-Origin).
+app.use((req, res, next) => runWithOrigin({
+  origen: `http:${req.method} ${req.path}`,
+  cliente: sanitizeClientOrigin(req.get('x-lingua-origin'))
+}, next));
 
 // Cabeceras de seguridad básicas para una API que solo devuelve JSON y audio.
 app.use((req, res, next) => {
@@ -126,6 +142,41 @@ app.get('/', (req, res) => {
   res.json({ status: 'ok', service: 'ClipLex API' });
 });
 
+// El límite de búsquedas nuevas solo se gasta si hay que ir a YouTube: las palabras que se
+// completan con lo guardado (canales, Qdrant) no cuentan. `onDenied` recibe el saldo agotado.
+function createLiveSearchAllowance(clientKey, onDenied) {
+  return () => {
+    const allowance = rateLimits.newSearches.consume(clientKey);
+    if (!allowance.allowed) onDenied(allowance);
+    return allowance.allowed;
+  };
+}
+
+// Completa en segundo plano un resultado parcial (como mucho una vez cada PARTIAL_RETRY_MS y
+// solo si queda saldo de búsquedas nuevas). La respuesta al usuario no espera por esto.
+const completingSearches = new Set();
+function completePartialSearchInBackground(req, word, targetLang, cacheKey, entry) {
+  if (!shouldCompletePartial(entry) || completingSearches.has(cacheKey)) return;
+  completingSearches.add(cacheKey);
+  const clientKey = getClientKey(req);
+  const cliente = sanitizeClientOrigin(req.get('x-lingua-origin'));
+  runWithOrigin({ origen: 'fondo:completar-parcial', cliente, motivo: 'parcial' }, async () => {
+    let denied = false;
+    try {
+      const clips = await findClipsForWord(word, targetLang, {
+        allowLiveSearch: createLiveSearchAllowance(clientKey, () => { denied = true; })
+      });
+      // Si vuelve a faltar YouTube, sigue parcial (con nueva fecha): otro intento más tarde.
+      await saveSearchEntry(cacheKey, denied ? createPartialEntry(clips) : { status: 200, body: clips });
+      console.log(`[Server] Parcial de "${word}" ${denied ? 'sigue incompleto' : 'completado'}: ${clips.length} clips.`);
+    } catch (error) {
+      console.warn(`[Server] No se pudo completar el parcial de "${word}": ${error.message}`);
+    } finally {
+      completingSearches.delete(cacheKey);
+    }
+  });
+}
+
 app.get('/api/clips', async (req, res) => {
   const { word, uiLang = 'es', profileId } = req.query;
   // 'pt-BR' → 'pt'; 'pt-PT' no está soportado.
@@ -154,28 +205,31 @@ app.get('/api/clips', async (req, res) => {
       getExcludedVideoIds(profileId, targetLang, normalizedWord),
       getBlockedChannels()
     ]);
-    const cachedResponse = await getSearchEntry(cacheKey);
-    // Una entrada vaciada al eliminar videos se trata como ausente para volver a buscar.
-    const isEmptyCachedList = cachedResponse?.status === 200
-      && Array.isArray(cachedResponse.body)
-      && cachedResponse.body.length === 0;
-    if (cachedResponse && !isEmptyCachedList) {
+    let cachedResponse = await getSearchEntry(cacheKey);
+    // Lista que se quedó vacía (antiguo): es un "sin videos" por unos días, no un motivo para
+    // recorrer otra vez todas las transcripciones.
+    if (cachedResponse?.status === 200 && Array.isArray(cachedResponse.body) && !cachedResponse.body.length) {
+      cachedResponse = createNotFoundEntry(`No quedan videos disponibles para "${word.trim()}".`);
+      await saveSearchEntry(cacheKey, cachedResponse);
+    }
+    if (cachedResponse) {
+      completePartialSearchInBackground(req, word.trim(), targetLang, cacheKey, cachedResponse);
       const filtered = filterBlockedResponse(cachedResponse, blockedIds, word.trim(), blockedChannels);
       return res.status(filtered.status).json(filtered.body);
     }
 
-    // El límite de búsquedas nuevas solo se gasta si hay que ir a YouTube: las palabras que se
-    // completan con lo guardado (canales, Qdrant) no cuentan.
+    // Sin búsqueda guardada (nunca buscada, o su "sin videos" caducó): se busca de cero.
+    setOriginReason('sin-entrada');
     const clips = await findClipsForWord(word.trim(), targetLang, {
-      allowLiveSearch: () => {
-        const allowance = rateLimits.newSearches.consume(getClientKey(req));
-        if (!allowance.allowed) liveSearchDenied = allowance;
-        return allowance.allowed;
-      }
+      allowLiveSearch: createLiveSearchAllowance(getClientKey(req), (allowance) => { liveSearchDenied = allowance; })
     });
     if (liveSearchDenied) {
-      // Resultado incompleto (faltó YouTube): se devuelve, pero no se guarda en caché.
-      const partial = filterBlockedResponse({ status: 200, body: clips }, blockedIds, word.trim(), blockedChannels);
+      // Incompleto (faltó YouTube por el límite): se guarda como parcial para no volver a
+      // recorrer Qdrant en cada arranque de la app; se completará en segundo plano más tarde.
+      console.log(`[Server] Clips parciales para "${word}": ${clips.length} (sin YouTube por el límite); guardados como parciales.`);
+      const partialResponse = createPartialEntry(clips);
+      await saveSearchEntry(cacheKey, partialResponse);
+      const partial = filterBlockedResponse(partialResponse, blockedIds, word.trim(), blockedChannels);
       return res.status(partial.status).json(partial.body);
     }
     console.log(`[Server] Clips encontrados para "${word}": ${clips.length}`);
@@ -190,8 +244,9 @@ app.get('/api/clips', async (req, res) => {
     const body = { error: err?.message || 'Error interno al buscar clips' };
     console.error('[Server] Error en /api/clips:', err);
 
+    // "Sin videos": se recuerda unos días (disco + Qdrant), así sobrevive a los reinicios.
     if (status === 404) {
-      await saveSearchEntry(cacheKey, { status, body }, { ttlMs: NOT_FOUND_CACHE_TTL_MS });
+      await saveSearchEntry(cacheKey, createNotFoundEntry(body.error));
     }
 
     return res.status(status).json(body);
@@ -326,11 +381,16 @@ app.post('/api/clips/block', async (req, res) => {
       { ttlMs: BLOCKED_TTL_MS, maxEntries: BLOCKED_MAX_ENTRIES }
     );
 
-    await updateCachedValue('searches', getSearchCacheKey(targetLang, normalizedWord), (cached) => (
-      cached?.status === 200 && Array.isArray(cached.body)
-        ? { ...cached, body: cached.body.filter((clip) => clip.videoId !== videoId) }
-        : cached
-    ));
+    // Se quita de la búsqueda guardada (disco + Qdrant). Si no queda ninguno, la palabra pasa a
+    // "sin videos" unos días en vez de buscarse otra vez en la siguiente petición.
+    const searchKey = getSearchCacheKey(targetLang, normalizedWord);
+    const cached = await getSearchEntry(searchKey);
+    if (cached?.status === 200 && Array.isArray(cached.body) && cached.body.some((clip) => clip.videoId === videoId)) {
+      const remaining = cached.body.filter((clip) => clip.videoId !== videoId);
+      await saveSearchEntry(searchKey, remaining.length
+        ? { ...cached, body: remaining }
+        : createNotFoundEntry(`No quedan videos disponibles para "${normalizedWord}".`));
+    }
 
     // Prohibido para siempre y para todas las palabras: no se vuelve a mostrar, cachear ni descargar.
     await banVideos([{ videoId, word: normalizedWord, lang: targetLang, source: 'app' }]);

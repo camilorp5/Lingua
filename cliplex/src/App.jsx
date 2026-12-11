@@ -260,8 +260,8 @@ export default function App() {
 
   // Pide los clips de una palabra (caché de sesión si ya se consultó) y los mezcla en la parte
   // del feed que el usuario aún no ha visto. Devuelve cuántos clips válidos tiene la palabra.
-  const loadWordIntoFeed = useCallback(async (language, word, generation) => {
-    const clips = await fetchWordClips({ word, targetLang: language, uiLang, profileId: activeProfileId });
+  const loadWordIntoFeed = useCallback(async (language, word, generation, origin) => {
+    const clips = await fetchWordClips({ word, targetLang: language, uiLang, profileId: activeProfileId, origin });
     if (feedQueueRef.current.generation !== generation) return 0;
     const vocabulary = vaults[language] || [];
     const wordEntry = vocabulary.find((item) => item.word.toLowerCase() === word.toLowerCase());
@@ -301,8 +301,10 @@ export default function App() {
     try {
       while (loaded < count && queue.words.length && feedQueueRef.current === queue) {
         const word = queue.words.shift();
+        // Para los logs del servidor: por qué se pide esta palabra.
+        const origin = queue.retrying?.has(word) ? 'feed-reintento-429' : background ? 'feed-fondo' : 'feed-inicio';
         try {
-          if (await loadWordIntoFeed(queue.language, word, queue.generation)) loaded += 1;
+          if (await loadWordIntoFeed(queue.language, word, queue.generation, origin)) loaded += 1;
         } catch (error) {
           if (feedQueueRef.current !== queue) break;
           console.error(`Could not load clips for "${word}":`, error);
@@ -327,6 +329,7 @@ export default function App() {
           const retry = queue.retryLater || [];
           if (retry.length) {
             queue.retryLater = [];
+            queue.retrying = new Set([...(queue.retrying || []), ...retry]);
             setTimeout(() => {
               if (feedQueueRef.current !== queue) return;
               queue.words.push(...retry.filter((word) => !queue.words.includes(word)));

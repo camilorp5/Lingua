@@ -8,6 +8,10 @@ import { fetchTranscript as fetchTranscriptFromLibrary } from 'youtube-transcrip
 import { cleanTranscriptText } from '../../shared/transcriptText.js';
 import { containsHangul } from '../../shared/hangul.js';
 import { getYtDlpSubtitleArgs } from './youtubeNetwork.js';
+import { installOriginLogPrefix, withDefaultOrigin } from './executionOrigin.js';
+
+// Los scripts (warm-cache, top-up-clips...) también etiquetan sus logs con su origen.
+installOriginLogPrefix();
 import { reserveYouTubeQuota } from '../security/youtubeQuota.js';
 import {
   getSearchRegionCode,
@@ -632,12 +636,16 @@ async function findCachedClipsForWord(word, lang, matcher = createWordMatcher(wo
   await ensureQdrantCollection(config);
   const clips = new Map();
   const extraClips = [];
+  // Una línea por transcripción recorrida (cientos por búsqueda): solo con LOG_CACHE_POINTS=1.
+  const logPoints = process.env.LOG_CACHE_POINTS === '1';
+  const counts = { clip: 0, 'no-match': 0, other: 0 };
 
   await scrollQdrantPoints(config, (points) => {
     for (const point of points) {
       if (bannedIds.has(point.payload?.videoId) || bannedIds.blocksChannel?.(point.payload)) continue;
       const result = evaluateCachedPoint(point, word, lang, matcher);
-      console.info(`[Transcript cache] ${result.message}`);
+      counts[result.status in counts ? result.status : 'other'] += 1;
+      if (logPoints) console.info(`[Transcript cache] ${result.message}`);
       if (!result.clip) continue;
       clips.set(`${result.clip.videoId}:${result.clip.startSec}`, result.clip);
       if (maxPerVideo > 1) {
@@ -649,7 +657,10 @@ async function findCachedClipsForWord(word, lang, matcher = createWordMatcher(wo
     return false;
   });
 
-  console.info(`[Diagnóstico caché] palabra="${word}" idioma=${lang} videos=${clips.size} momentosExtra=${extraClips.length} límite=${limit}.`);
+  console.info(
+    `[Diagnóstico caché] palabra="${word}" idioma=${lang} videos=${clips.size} momentosExtra=${extraClips.length} límite=${limit} `
+    + `(transcripciones revisadas: ${counts.clip} con clip, ${counts['no-match']} sin coincidencia, ${counts.other} descartadas).`
+  );
   return {
     clips: prioritizeExactMatches(shuffleClips([...clips.values()])).slice(0, limit),
     extraClips: prioritizeExactMatches(shuffleClips(extraClips))
@@ -1269,7 +1280,11 @@ async function findChannelClipsForWord(word, lang, matcher, bannedIds) {
 
 // `allowLiveSearch`: función que decide, justo antes de ir a YouTube, si se permite (límite de
 // búsquedas por IP). Sin ella siempre se permite.
-export async function findClipsForWord(word, lang = 'en', { allowLiveSearch = true } = {}) {
+export function findClipsForWord(word, lang = 'en', options = {}) {
+  return withDefaultOrigin(() => findClipsForWordInContext(word, lang, options));
+}
+
+async function findClipsForWordInContext(word, lang, { allowLiveSearch = true } = {}) {
   const clips = withoutBannedClips(await findClipsExcludingBanned(word, lang, allowLiveSearch), await getBannedVideoIds());
   return withoutBlockedChannelClips(clips, await getBlockedChannels());
 }
@@ -1309,7 +1324,11 @@ async function findClipsExcludingBanned(word, lang, allowLiveSearch = true) {
  * Devuelve { kept, added, sources, errors, liveError }: `kept` son los clips existentes
  * válidos, `added` los nuevos en orden de prioridad y `liveError` el error de YouTube, si lo hubo.
  */
-export async function findAdditionalClipsForWord(word, lang, existingClips = [], { limit = CLIP_RESULT_LIMIT, youtube = true } = {}) {
+export function findAdditionalClipsForWord(word, lang, existingClips = [], options = {}) {
+  return withDefaultOrigin(() => findAdditionalClipsInContext(word, lang, existingClips, options));
+}
+
+async function findAdditionalClipsInContext(word, lang, existingClips, { limit = CLIP_RESULT_LIMIT, youtube = true } = {}) {
   const [bannedVideoIds, blockedChannels] = await Promise.all([getBannedVideoIds(), getBlockedChannels()]);
   const isExcluded = (clip) => bannedVideoIds.has(clip.videoId) || isChannelBlocked(clip, blockedChannels);
   const kept = existingClips.filter((clip) => clip?.videoId && !isExcluded(clip));

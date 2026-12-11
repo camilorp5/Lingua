@@ -107,8 +107,10 @@ function withAbortSignal(promise, signal) {
 /**
  * Clips de una palabra. Usa la caché de la sesión si la palabra ya se consultó; si no,
  * llama al servidor una sola vez aunque varios componentes la pidan a la vez.
+ * `origin`: qué parte de la app la pide (cabecera X-Lingua-Origin, sale en los logs del
+ * servidor): 'feed-inicio', 'feed-fondo', 'feed-reintento-429', 'palabra-actual'...
  */
-export function fetchWordClips({ word, targetLang, uiLang, profileId, signal }) {
+export function fetchWordClips({ word, targetLang, uiLang, profileId, signal, origin }) {
   const key = getClipCacheKey({ word, targetLang, profileId });
   const cached = readCachedClips(key);
   if (cached) {
@@ -118,7 +120,7 @@ export function fetchWordClips({ word, targetLang, uiLang, profileId, signal }) 
 
   let request = inFlightClipRequests.get(key);
   if (!request) {
-    request = requestWordClips({ word, targetLang, uiLang, profileId })
+    request = requestWordClips({ word, targetLang, uiLang, profileId, origin })
       .then((clips) => {
         writeCachedClips(key, clips);
         return clips;
@@ -164,7 +166,8 @@ async function requestWordClips({
   targetLang,
   uiLang,
   profileId,
-  signal
+  signal,
+  origin
 }) {
   const params = new URLSearchParams({ word, targetLang, uiLang });
   if (profileId) params.set('profileId', profileId);
@@ -175,7 +178,7 @@ async function requestWordClips({
   }
 
   try {
-    const res = await fetch(endpoint, { signal });
+    const res = await fetch(endpoint, { signal, headers: origin ? { 'X-Lingua-Origin': origin } : undefined });
     const data = await res.json().catch(() => null);
 
     if (!res.ok) {

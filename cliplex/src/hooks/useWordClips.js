@@ -446,7 +446,7 @@ export default function useWordClips(
     setError('');
 
     try {
-      const clips = await getClips({ word, targetLang, uiLang, profileId, signal });
+      const clips = await getClips({ word, targetLang, uiLang, profileId, signal, origin: 'palabra-actual' });
       const playableClips = clips.filter((clip) => /^[\w-]{11}$/.test(clip.videoId || ''));
       // Los vistos recientemente, al final (sin descartarlos).
       const orderedClips = getSeenAt ? moveSeenToEnd(playableClips, getSeenAt(), getReelClipKey) : playableClips;

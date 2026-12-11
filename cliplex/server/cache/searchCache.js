@@ -17,8 +17,14 @@ function getStore() {
   return process.env.QDRANT_URL ? qdrantSearchResultStore : null;
 }
 
-export const SEARCH_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-export const NOT_FOUND_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const SEARCH_CACHE_TTL_MS = 30 * DAY_MS;
+// "Sin videos" (404, o lista que se quedó vacía): se recuerda unos días, también en Qdrant, para
+// no volver a recorrer todas las transcripciones en cada arranque de Render.
+export const NOT_FOUND_CACHE_TTL_MS = 7 * DAY_MS;
+// Resultado parcial (faltó YouTube por el límite de búsquedas): se usa tal cual y se intenta
+// completar en segundo plano como mucho una vez cada PARTIAL_RETRY_MS.
+export const PARTIAL_RETRY_MS = 6 * 60 * 60 * 1000;
 export const SEARCH_CACHE_MAX_ENTRIES = 5000;
 
 // Subir la versión invalida búsquedas guardadas con un formato de clip anterior
@@ -42,6 +48,31 @@ function parseSearchKey(key) {
 
 const DISK_OPTIONS = { ttlMs: SEARCH_CACHE_TTL_MS, maxEntries: SEARCH_CACHE_MAX_ENTRIES };
 
+function isExpired(entry, now = Date.now()) {
+  return Number.isFinite(entry?.expiresAt) && entry.expiresAt <= now;
+}
+
+/** Entrada "sin videos" que caduca en `ttlMs`. */
+export function createNotFoundEntry(error, { ttlMs = NOT_FOUND_CACHE_TTL_MS, now = Date.now() } = {}) {
+  return { status: 404, body: { error }, expiresAt: now + ttlMs };
+}
+
+/** Resultado con clips pero incompleto (no se pudo consultar YouTube). */
+export function createPartialEntry(clips, { now = Date.now() } = {}) {
+  return { status: 200, body: clips, partial: true, partialSince: now };
+}
+
+/** ¿Toca intentar completar este resultado parcial? */
+export function shouldCompletePartial(entry, { now = Date.now(), retryMs = PARTIAL_RETRY_MS } = {}) {
+  return Boolean(entry?.partial) && now - (entry.partialSince || 0) >= retryMs;
+}
+
+// En disco, una entrada con fecha de caducidad no dura más que ella.
+function diskOptionsFor(entry, ttlMs = SEARCH_CACHE_TTL_MS, now = Date.now()) {
+  const untilExpiry = Number.isFinite(entry?.expiresAt) ? entry.expiresAt - now : Infinity;
+  return { ...DISK_OPTIONS, ttlMs: Math.max(1, Math.min(ttlMs, untilExpiry)) };
+}
+
 /**
  * Búsquedas guardadas para varias claves: Map(clave → entrada). Lo que no está en disco se
  * pide a Qdrant en una sola petición y se copia al disco. Si Qdrant falla, solo cuenta el disco.
@@ -59,8 +90,10 @@ export async function getSearchEntries(keys) {
   try {
     const stored = await store.readMany(missing);
     for (const [key, entry] of stored) {
+      // Un "sin videos" caducado cuenta como no guardado: se vuelve a buscar.
+      if (isExpired(entry)) continue;
       entries.set(key, entry);
-      await setCachedValue('searches', key, entry, DISK_OPTIONS);
+      await setCachedValue('searches', key, entry, diskOptionsFor(entry));
     }
   } catch (error) {
     console.warn(`[Caché búsquedas] No se pudo leer de Qdrant: ${error.message}`);
@@ -74,16 +107,26 @@ export async function getSearchEntry(key) {
 }
 
 /**
- * Guarda una búsqueda. Las que tienen clips van también a Qdrant (permanentes); los 404 solo
- * al disco y con su TTL corto (`ttlMs`), para reintentarlos más adelante.
+ * Guarda una búsqueda en disco y en Qdrant (sobrevive a los deploys):
+ * - con clips: permanente; si es parcial, con `partial` y `partialSince`;
+ * - "sin videos" (404): con `expiresAt` (createNotFoundEntry), pasado el cual se vuelve a buscar.
+ * Las listas vacías no se guardan como tales: pásalas como createNotFoundEntry.
  */
 export async function saveSearchEntry(key, entry, { ttlMs = SEARCH_CACHE_TTL_MS } = {}) {
-  await setCachedValue('searches', key, entry, { ...DISK_OPTIONS, ttlMs });
-  const clips = entry?.status === 200 && Array.isArray(entry.body) ? entry.body : null;
+  await setCachedValue('searches', key, entry, diskOptionsFor(entry, ttlMs));
   const store = getStore();
-  if (!clips?.length || !store) return;
+  if (!store) return;
+  const clips = entry?.status === 200 && Array.isArray(entry.body) ? entry.body : null;
+  let payload = null;
+  if (clips?.length) {
+    payload = { ...parseSearchKey(key), clips };
+    if (entry.partial) Object.assign(payload, { partial: true, partialSince: entry.partialSince });
+  } else if (entry?.status === 404 && Number.isFinite(entry.expiresAt)) {
+    payload = { ...parseSearchKey(key), status: 404, error: entry.body?.error || '', expiresAt: entry.expiresAt };
+  }
+  if (!payload) return;
   try {
-    await store.write(key, { ...parseSearchKey(key), clips });
+    await store.write(key, payload);
   } catch (error) {
     console.warn(`[Caché búsquedas] No se pudo guardar en Qdrant: ${error.message}`);
   }
