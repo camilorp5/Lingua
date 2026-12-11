@@ -2,14 +2,19 @@ import { copyFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetch as undiciFetch, ProxyAgent } from 'undici';
 
-// Configuración de red solo para descargar transcripciones de youtube.com.
-// La YouTube Data API (googleapis.com) y Qdrant no pasan por aquí: no los bloquean
-// y así no se gasta ancho de banda del proxy.
+// Red para descargar transcripciones de youtube.com.
+// - youtube-transcript (primer intento) va SIEMPRE directo: es ligero y no gasta proxy.
+// - yt-dlp (respaldo) usa el proxy residencial rotativo de PROXY_URL con --proxy, y solo
+//   descarga subtítulos (--skip-download: nunca video ni audio).
+// La YouTube Data API (googleapis.com) y Qdrant no pasan por aquí.
+// YOUTUBE_PROXY_URL se acepta como nombre antiguo de la misma variable.
 
-const proxyUrl = process.env.YOUTUBE_PROXY_URL?.trim() || '';
-const proxyAgent = proxyUrl ? new ProxyAgent(proxyUrl) : null;
+export function getProxyUrl(env = process.env) {
+  return env.PROXY_URL?.trim() || env.YOUTUBE_PROXY_URL?.trim() || '';
+}
+
+const proxyUrl = getProxyUrl();
 
 const DEFAULT_COOKIES_FILE = fileURLToPath(new URL('../cookies.txt', import.meta.url));
 const WRITABLE_COOKIES_FILE = join(tmpdir(), 'cliplex-yt-cookies.txt');
@@ -44,23 +49,35 @@ function resolveCookiesFile() {
   return cookiesFile;
 }
 
-export function youtubeFetch(input, options = {}) {
-  return proxyAgent
-    ? undiciFetch(input, { ...options, dispatcher: proxyAgent })
-    : fetch(input, options);
+/**
+ * Argumentos de yt-dlp para bajar SOLO los subtítulos de un video (sin video ni audio),
+ * a través del proxy si hay uno. Función pura: probada en server/tests/youtubeNetwork.test.js.
+ */
+export function buildYtDlpSubtitleArgs({ videoId, subtitleLanguages, outputTemplate, proxy = '', cookies = null }) {
+  return [
+    '--js-runtimes', 'node',
+    ...(proxy ? ['--proxy', proxy] : []),
+    ...(cookies ? ['--cookies', cookies] : []),
+    '--skip-download',
+    '--no-playlist',
+    '--no-warnings',
+    '--write-subs',
+    '--write-auto-subs',
+    '--sub-langs', subtitleLanguages,
+    '--sub-format', 'vtt',
+    '--output', outputTemplate,
+    `https://www.youtube.com/watch?v=${videoId}`
+  ];
 }
 
-export function getYtDlpNetworkArgs() {
-  const args = [];
-  if (proxyUrl) args.push('--proxy', proxyUrl);
-  const cookies = resolveCookiesFile();
-  if (cookies) args.push('--cookies', cookies);
-  return args;
+/** Argumentos de yt-dlp con el proxy (PROXY_URL) y las cookies configurados. */
+export function getYtDlpSubtitleArgs(options) {
+  return buildYtDlpSubtitleArgs({ ...options, proxy: proxyUrl, cookies: resolveCookiesFile() });
 }
 
 export function logYouTubeNetworkConfig() {
   console.info(
-    `[YouTube red] proxy=${proxyUrl ? describeProxy(proxyUrl) : 'no'} `
+    `[YouTube red] youtube-transcript=directo · yt-dlp proxy=${proxyUrl ? describeProxy(proxyUrl) : 'no'} `
     + `cookies=${resolveCookiesFile() ? 'sí' : 'no'}`
   );
 }

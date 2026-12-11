@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { fetchTranscript as fetchTranscriptFromLibrary } from 'youtube-transcript';
 import { cleanTranscriptText } from '../../shared/transcriptText.js';
 import { containsHangul } from '../../shared/hangul.js';
-import { getYtDlpNetworkArgs, youtubeFetch } from './youtubeNetwork.js';
+import { getYtDlpSubtitleArgs } from './youtubeNetwork.js';
 import { reserveYouTubeQuota } from '../security/youtubeQuota.js';
 import {
   getSearchRegionCode,
@@ -257,19 +257,12 @@ async function downloadTranscript(videoId, language) {
   const subtitleLanguages = getYtDlpSubtitlePatterns(language);
 
   try {
-    await execFile(resolveYtDlpPath(), [
-      '--js-runtimes', 'node',
-      ...getYtDlpNetworkArgs(),
-      '--skip-download',
-      '--no-playlist',
-      '--no-warnings',
-      '--write-subs',
-      '--write-auto-subs',
-      '--sub-langs', subtitleLanguages,
-      '--sub-format', 'vtt',
-      '--output', outputTemplate,
-      `https://www.youtube.com/watch?v=${videoId}`
-    ], { timeout: TRANSCRIPT_TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024 });
+    // Respaldo: por el proxy residencial (PROXY_URL) y solo subtítulos, sin video ni audio.
+    await execFile(resolveYtDlpPath(), getYtDlpSubtitleArgs({
+      videoId,
+      subtitleLanguages,
+      outputTemplate
+    }), { timeout: TRANSCRIPT_TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024 });
 
     // Archivos `${videoId}.${idioma}.vtt`: se elige el de mayor preferencia (pt-BR antes que pt).
     const subtitleFile = (await readdir(directory))
@@ -323,10 +316,11 @@ function requestTranscript(videoId, language) {
       // Coincidencia exacta de pista: 'pt-BR' y luego 'pt'; nunca 'pt-PT'.
       for (const variant of getSubtitleVariants(language)) {
         try {
+          // Intento directo (sin proxy) para no gastar tráfico del proxy residencial.
           const transcript = normalizeLibraryTranscript(
             await fetchTranscriptFromLibrary(videoId, {
               lang: variant,
-              fetch: (input, options) => youtubeFetch(input, {
+              fetch: (input, options) => fetch(input, {
                 ...options,
                 signal: AbortSignal.timeout(LIBRARY_TRANSCRIPT_TIMEOUT_MS)
               })

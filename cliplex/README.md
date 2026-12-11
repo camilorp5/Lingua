@@ -282,9 +282,9 @@ Render service settings (Web Service, Node):
 - **Root Directory:** `cliplex`
 - **Build Command:** `npm ci && mkdir -p bin && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o bin/yt-dlp && chmod +x bin/yt-dlp`
 - **Start Command:** `npm run start:server`
-- **Environment:** `NODE_ENV=production`, `YOUTUBE_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` (optional), `GROQ_API_KEY` (optional), `GROQ_MODEL` (optional), `ADMIN_TOKEN` (optional, enables remote cache clearing), `YOUTUBE_PROXY_URL` (recommended), `YT_DLP_COOKIES_FILE` (optional, pointing to a Render Secret File), `PRONUNCIATIONS_DIR` (optional). Render supplies `PORT`.
+- **Environment:** `NODE_ENV=production`, `YOUTUBE_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` (optional), `GROQ_API_KEY` (optional), `GROQ_MODEL` (optional), `ADMIN_TOKEN` (optional, enables remote cache clearing), `PROXY_URL` (recommended; `YOUTUBE_PROXY_URL` still accepted), `YT_DLP_COOKIES_FILE` (optional, pointing to a Render Secret File), `PRONUNCIATIONS_DIR` (optional). Render supplies `PORT`.
 
-YouTube blocks transcript requests from datacenter IPs such as Render's. The YouTube Data API (search) is not affected; transcript downloads (`youtube-transcript` and `yt-dlp`) are. Either set `YOUTUBE_PROXY_URL` to a residential proxy (only transcript requests use it), or fill Qdrant from your own network with `npm run warm-cache`. Transcripts are stored in Qdrant by video ID, so each video is downloaded once.
+YouTube blocks transcript requests from datacenter IPs such as Render's. The YouTube Data API (search) is not affected; transcript downloads (`youtube-transcript` and `yt-dlp`) are. The first attempt (`youtube-transcript`) always goes direct to save proxy traffic; if it fails, the `yt-dlp` fallback goes through `PROXY_URL` (a rotating residential proxy, passed with `--proxy`) and downloads only subtitles (`--skip-download`, never video or audio). Either set `PROXY_URL`, or fill Qdrant from your own network with `npm run warm-cache`. Transcripts are stored in Qdrant by video ID, so each video is downloaded once.
 
 For a separately hosted frontend, set `VITE_API_BASE_URL` to the API origin at build time, without a trailing slash.
 
