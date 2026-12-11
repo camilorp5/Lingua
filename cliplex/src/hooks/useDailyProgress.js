@@ -4,6 +4,9 @@ import { addActivity, getDayKey, getDayPoints, getRecentDays, getStreak } from '
 // { [perfil]: { days: { 'YYYY-MM-DD': { clips, challenges, correct } } } }
 const STORAGE_KEY = 'clipLex_daily_progress';
 const CLOCK_INTERVAL_MS = 60 * 1000;
+// Minuto activo: app visible y algún toque, tecla, scroll o video en los últimos 3 minutos.
+const ACTIVE_WINDOW_MS = 3 * 60 * 1000;
+const INTERACTION_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
 
 function readStore() {
   try {
@@ -21,9 +24,13 @@ export default function useDailyProgress(profileId, goal) {
   // Un mismo video solo cuenta una vez al día aunque se vuelva a ver.
   const countedClipsRef = useRef({ day: todayKey, keys: new Set() });
 
+  const lastInteractionRef = useRef(0);
   useEffect(() => {
-    const interval = setInterval(() => setTodayKey(getDayKey()), CLOCK_INTERVAL_MS);
-    return () => clearInterval(interval);
+    const markActive = () => { lastInteractionRef.current = Date.now(); };
+    // Abrir la app cuenta como actividad.
+    markActive();
+    INTERACTION_EVENTS.forEach((type) => window.addEventListener(type, markActive, { passive: true }));
+    return () => INTERACTION_EVENTS.forEach((type) => window.removeEventListener(type, markActive));
   }, []);
 
   useEffect(() => {
@@ -38,23 +45,40 @@ export default function useDailyProgress(profileId, goal) {
 
   const record = useCallback((activity) => {
     if (!profileId) return;
-    const day = getDayKey();
+    const now = new Date();
+    const day = getDayKey(now);
     setStore((current) => ({
       ...current,
-      [profileId]: { ...(current[profileId] || {}), days: addActivity(current[profileId]?.days, day, activity) }
+      [profileId]: {
+        ...(current[profileId] || {}),
+        days: addActivity(current[profileId]?.days, day, { hour: now.getHours(), ...activity })
+      }
     }));
   }, [profileId]);
 
-  const recordClipWatched = useCallback((clipKey) => {
+  // Cada minuto: cambio de día y, si la app está en uso, un minuto activo más.
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setTodayKey(getDayKey());
+      const visible = typeof document === 'undefined' || document.visibilityState === 'visible';
+      if (visible && Date.now() - lastInteractionRef.current <= ACTIVE_WINDOW_MS) record({ minutes: 1, hour: undefined });
+    }, CLOCK_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, [record]);
+
+  // `lang`: idioma del video (estadísticas por idioma).
+  const recordClipWatched = useCallback((clipKey, lang) => {
+    lastInteractionRef.current = Date.now();
     const day = getDayKey();
     if (countedClipsRef.current.day !== day) countedClipsRef.current = { day, keys: new Set() };
     if (!clipKey || countedClipsRef.current.keys.has(clipKey)) return;
     countedClipsRef.current.keys.add(clipKey);
-    record({ clips: 1 });
+    record({ clips: 1, lang });
   }, [record]);
 
-  const recordChallenge = useCallback((correct) => {
-    record({ challenges: 1, correct: correct ? 1 : 0 });
+  // `game`: id del juego de Fricción, o 'feed' para los retos rápidos del feed.
+  const recordChallenge = useCallback((correct, game = 'feed') => {
+    record({ challenges: 1, correct: correct ? 1 : 0, game });
   }, [record]);
 
   const today = days[todayKey];
@@ -64,6 +88,8 @@ export default function useDailyProgress(profileId, goal) {
     today: today || { clips: 0, challenges: 0, correct: 0 },
     streak: getStreak(days, goal, todayKey),
     recentDays: getRecentDays(days, 7, todayKey),
+    days,
+    todayKey,
     recordClipWatched,
     recordChallenge
   };

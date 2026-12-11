@@ -71,7 +71,7 @@ cliplex/
 3. Fill in `.env`. Every variable is described in `.env.example`:
    - `YOUTUBE_API_KEY`: YouTube Data API (search).
    - `QDRANT_URL`, `QDRANT_API_KEY` and optionally `QDRANT_COLLECTION` (default `youtube-transcripts`): where transcripts are stored.
-   - `GROQ_API_KEY` and optionally `GROQ_MODEL` (default `llama-3.3-70b-versatile`). Groq finds inflected forms of searched words, writes flashcard content and translates subtitles (the "Traducir" button on each video, `POST /api/translate-lines`). Without a key, searches match the exact word only, flashcards stay empty and subtitles are not translated.
+   - `GROQ_API_KEY` and optionally `GROQ_MODEL` (default `openai/gpt-oss-20b`) and `GROQ_TRANSLATION_MODELS` (comma-separated chain for subtitle translation, default `qwen/qwen3.8-27b,openai/gpt-oss-20b,openai/gpt-oss-120b`; Groq's daily token quota is per model, so when one returns 429 the next one is used). Groq finds inflected forms of searched words, writes flashcard content and translates subtitles (the "Traducir" button on each video, `POST /api/translate-lines`). Without a key, searches match the exact word only, flashcards stay empty and subtitles are not translated. Subtitle translations are cached on disk and in the Qdrant collection `<QDRANT_COLLECTION>-translations`, so they survive Render restarts; lines that are only sound tags are skipped, a block the model mis-splits is retried in halves, and the app retries 429/5xx answers with backoff.
    - `ADMIN_TOKEN` and `CLIPLEX_ADMIN_URLS`: let the scripts clear the search cache of running servers (see [Caches](#caches)).
 4. Start the API and the frontend in two terminals:
 
@@ -282,7 +282,7 @@ Render service settings (Web Service, Node):
 - **Root Directory:** `cliplex`
 - **Build Command:** `npm ci && mkdir -p bin && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o bin/yt-dlp && chmod +x bin/yt-dlp`
 - **Start Command:** `npm run start:server`
-- **Environment:** `NODE_ENV=production`, `YOUTUBE_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` (optional), `GROQ_API_KEY` (optional), `GROQ_MODEL` (optional), `ADMIN_TOKEN` (optional, enables remote cache clearing), `PROXY_URL` (recommended; `YOUTUBE_PROXY_URL` still accepted), `YT_DLP_COOKIES_FILE` (optional, pointing to a Render Secret File), `PRONUNCIATIONS_DIR` (optional), `LOG_CACHE_POINTS=1` (optional, logs every transcript checked by each search). Render supplies `PORT`.
+- **Environment:** `NODE_ENV=production`, `YOUTUBE_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION` (optional), `GROQ_API_KEY` (optional), `GROQ_MODEL` (optional), `GROQ_TRANSLATION_MODELS` (optional), `ADMIN_TOKEN` (optional, enables remote cache clearing), `PROXY_URL` (recommended; `YOUTUBE_PROXY_URL` still accepted), `YT_DLP_COOKIES_FILE` (optional, pointing to a Render Secret File), `PRONUNCIATIONS_DIR` (optional), `LOG_CACHE_POINTS=1` (optional, logs every transcript checked by each search). Render supplies `PORT`.
 
 **What is cached, and when a word is searched again.** A word's clip list is saved on disk and in Qdrant (`…-search-results`), so it survives deploys and restarts. Three cases are cached too, instead of being recomputed on every request: a *partial* result (YouTube was skipped because the new-search rate limit was exhausted) is served as is and completed in the background at most every 6 hours; a *no videos* result (404) and a list that became empty after removing videos are remembered for 7 days. Every server log line carries its origin, e.g. `[origen=http:GET /api/clips cliente=feed-inicio motivo=sin-entrada id=3fa91c]`: `cliente` comes from the app's `X-Lingua-Origin` header (`feed-inicio`, `feed-fondo`, `feed-reintento-429`, `palabra-actual`), background completions show `origen=fondo:completar-parcial` and scripts show `origen=script:<name>`.
 
@@ -317,7 +317,8 @@ The API has no accounts, so its protections focus on abuse of shared resources. 
 |---|---|---|
 | Any `/api` request | 240 per minute | `RATE_LIMIT_API_PER_MINUTE` |
 | Searches that need YouTube (word not cached and not enough stored clips) | 20 per hour | `RATE_LIMIT_NEW_SEARCHES_PER_HOUR` |
-| Flashcard content and subtitle translation (Groq) | 300 per hour | `RATE_LIMIT_GROQ_PER_HOUR` |
+| Flashcard content, clues and stories (Groq) | 300 per hour | `RATE_LIMIT_GROQ_PER_HOUR` |
+| Subtitle translations not yet cached (Groq) | 300 per hour | `RATE_LIMIT_TRANSLATIONS_PER_HOUR` |
 | Newly banned videos (delete button + browser sync) | 30 per hour | `RATE_LIMIT_BANS_PER_HOUR` |
 | Subtitle reports | 30 per hour | `RATE_LIMIT_REPORTS_PER_HOUR` |
 | YouTube Data API units per day, whole server (Pacific day) | 9000 | `YOUTUBE_DAILY_QUOTA_BUDGET` |

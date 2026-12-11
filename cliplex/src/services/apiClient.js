@@ -284,7 +284,14 @@ export function fetchLineTranslations({ lines, from, to }) {
         body: JSON.stringify({ lines, from, to }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error || `Error HTTP ${res.status}`);
+      if (!res.ok) {
+        // status y retryAfterMs permiten reintentar más tarde (cuota de Groq, servidor ocupado).
+        const retryAfterSeconds = Number.parseFloat(res.headers.get('retry-after') || '');
+        throw Object.assign(new Error(data?.error || `Error HTTP ${res.status}`), {
+          status: res.status,
+          retryAfterMs: Number.isFinite(retryAfterSeconds) ? retryAfterSeconds * 1000 : undefined,
+        });
+      }
       if (!Array.isArray(data?.translations) || data.translations.length !== lines.length) {
         throw new Error(t('Respuesta de traducción inválida.'));
       }

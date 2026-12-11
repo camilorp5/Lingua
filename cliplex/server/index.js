@@ -13,7 +13,7 @@ import { FLASHCARD_LANGUAGES, getFlashcardContent, isValidFlashcardWord } from '
 import { STORY_LANGUAGES, getStoriesForVault } from './services/stories.js';
 import { isGroqConfigured, reviewLearnerSentence } from './services/groqService.js';
 import { getWordClues } from './services/wordClues.js';
-import { TRANSLATION_LANGUAGES, getLineTranslations, normalizeTranslationLines } from './services/subtitleTranslation.js';
+import { TRANSLATION_LANGUAGES, getCachedLineTranslations, getLineTranslations, normalizeTranslationLines } from './services/subtitleTranslation.js';
 import {
   AUDIO_CONTENT_TYPES,
   PRONUNCIATION_LANGUAGES,
@@ -66,7 +66,8 @@ app.disable('x-powered-by');
 installOriginLogPrefix();
 
 // maxAge: el navegador recuerda el permiso de la cabecera X-Lingua-Origin (menos preflights).
-app.use(cors({ maxAge: 2 * 60 * 60 }));
+// Retry-After expuesta para que la app sepa cuándo reintentar (traducciones, límites).
+app.use(cors({ maxAge: 2 * 60 * 60, exposedHeaders: ['Retry-After'] }));
 app.use(express.json({ limit: '100kb' }));
 
 // Cada petición lleva su origen en los logs: ruta + lo que la pidió en la app (X-Lingua-Origin).
@@ -99,6 +100,8 @@ const rateLimits = {
   newSearches: createRateLimiter({ name: 'búsquedas nuevas', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_NEW_SEARCHES_PER_HOUR', 20) }),
   // Llamadas que pueden acabar en Groq (significados y traducciones).
   groq: createRateLimiter({ name: 'groq', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_GROQ_PER_HOUR', 300) }),
+  // Traducciones de subtítulos que no están en caché (cupo propio: no compite con historias y pistas).
+  translations: createRateLimiter({ name: 'traducciones', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_TRANSLATIONS_PER_HOUR', 300) }),
   // Videos NUEVOS prohibidos para todos (eliminar video + sincronización del navegador).
   bans: createRateLimiter({ name: 'prohibir videos', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_BANS_PER_HOUR', 30) }),
   // Reportes de subtítulos.
@@ -721,17 +724,22 @@ app.post('/api/translate-lines', async (req, res) => {
   }
   // Mismo idioma: no hay nada que traducir.
   if (from === to) return res.json({ translations: lines });
-  const translateAllowance = rateLimits.groq.consume(getClientKey(req));
-  if (!translateAllowance.allowed) return sendRateLimited(res, translateAllowance, rateLimits.groq.name);
-  if (!isGroqConfigured()) {
-    return res.status(503).json({ error: 'Groq no está configurado (GROQ_API_KEY).' });
-  }
 
   try {
+    // Lo que ya está traducido (disco o Qdrant) no gasta cupo.
+    const cached = await getCachedLineTranslations({ lines, from, to });
+    if (cached) return res.json({ translations: cached });
+
+    if (!isGroqConfigured()) {
+      return res.status(503).json({ error: 'Groq no está configurado (GROQ_API_KEY).' });
+    }
+    const translateAllowance = rateLimits.translations.consume(getClientKey(req));
+    if (!translateAllowance.allowed) return sendRateLimited(res, translateAllowance, rateLimits.translations.name);
+
     return res.json({ translations: await getLineTranslations({ lines, from, to }) });
   } catch (err) {
     const status = [429, 503, 504].includes(err?.status) ? err.status : 502;
-    console.error('[Server] Error en /api/translate-lines:', err?.message || err);
+    console.error(`[Server] Error en /api/translate-lines (${from}→${to}, ${lines.length} líneas, ${status}):`, err?.message || err);
     if (err?.retryAfterMs) res.set('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
     return res.status(status).json({ error: 'No se pudieron traducir los subtítulos.' });
   }

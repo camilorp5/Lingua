@@ -6,6 +6,10 @@ import {
   explainWord,
   generateLearningClips,
   getInflectedForms,
+  getGroqModel,
+  getTranslationModels,
+  resetModelCooldowns,
+  translateSubtitleLines,
   translateText,
   validateAgainstSchema
 } from '../services/groqService.js';
@@ -30,6 +34,8 @@ beforeEach(() => {
   responses = [];
   process.env.GROQ_API_KEY = 'test-key';
   delete process.env.GROQ_MODEL;
+  delete process.env.GROQ_TRANSLATION_MODELS;
+  resetModelCooldowns();
   globalThis.fetch = async (url, options) => {
     requests.push({ url: String(url), options, body: JSON.parse(options.body) });
     const next = responses.shift();
@@ -51,7 +57,12 @@ function collectTypes(schema, types = []) {
 }
 
 describe('formato de la petición', () => {
-  test('modelo por defecto: endpoint, autenticación y JSON Object Mode con el esquema en el sistema', async () => {
+  test('modelo por defecto: gpt-oss-20b (Groq retiró llama-3.3-70b-versatile)', () => {
+    assert.equal(getGroqModel(), 'openai/gpt-oss-20b');
+  });
+
+  test('modelo sin json_schema: endpoint, autenticación y JSON Object Mode con el esquema en el sistema', async () => {
+    process.env.GROQ_MODEL = 'llama-3.3-70b-versatile';
     queue(groqResponse({ translation: 'hola' }));
     await translateText('hello', 'en', 'es');
 
@@ -191,6 +202,63 @@ describe('errores y reintentos', () => {
   test('otros errores HTTP: 502 con el mensaje de Groq', async () => {
     queue(groqResponse({ error: { message: 'Invalid API Key' } }, { status: 401 }));
     await assert.rejects(translateText('x', 'en', 'es'), { status: 502, message: 'Invalid API Key' });
+  });
+});
+
+describe('traducción de subtítulos: cadena de modelos', () => {
+  const lines = ['bom dia', 'tudo bem'];
+
+  test('usa su propia cadena de modelos (Qwen primero) y no GROQ_MODEL', async () => {
+    process.env.GROQ_MODEL = 'openai/gpt-oss-120b';
+    queue(groqResponse({ translations: ['buen día', 'todo bien'] }));
+    assert.deepEqual(await translateSubtitleLines({ lines, from: 'pt', to: 'es' }), ['buen día', 'todo bien']);
+    assert.equal(requests[0].body.model, getTranslationModels()[0]);
+    assert.equal(requests[0].body.model, 'qwen/qwen3.8-27b');
+    assert.equal(requests[0].body.reasoning_effort, undefined);
+  });
+
+  test('GROQ_TRANSLATION_MODELS cambia la cadena; gpt-oss razona con esfuerzo bajo', async () => {
+    process.env.GROQ_TRANSLATION_MODELS = ' openai/gpt-oss-20b , qwen/qwen3.8-27b ';
+    assert.deepEqual(getTranslationModels(), ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b']);
+    queue(groqResponse({ translations: ['a', 'b'] }));
+    await translateSubtitleLines({ lines, from: 'pt', to: 'es' });
+    assert.equal(requests[0].body.model, 'openai/gpt-oss-20b');
+    assert.equal(requests[0].body.reasoning_effort, 'low');
+  });
+
+  test('429 por cuota agotada: pasa al siguiente modelo y recuerda la pausa', async () => {
+    queue(
+      groqResponse({ error: { message: 'Rate limit reached (TPD)' } }, { status: 429, headers: { 'retry-after': '400' } }),
+      groqResponse({ translations: ['a', 'b'] }),
+      groqResponse({ translations: ['c', 'd'] })
+    );
+    assert.deepEqual(await translateSubtitleLines({ lines, from: 'pt', to: 'es' }), ['a', 'b']);
+    assert.deepEqual(requests.map((request) => request.body.model), ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b']);
+    // La siguiente traducción no vuelve a probar el modelo en pausa.
+    await translateSubtitleLines({ lines, from: 'pt', to: 'es' });
+    assert.equal(requests[2].body.model, 'openai/gpt-oss-20b');
+  });
+
+  test('modelo retirado (404): se salta', async () => {
+    queue(
+      groqResponse({ error: { message: 'does not exist', code: 'model_not_found' } }, { status: 404 }),
+      groqResponse({ translations: ['a', 'b'] })
+    );
+    assert.deepEqual(await translateSubtitleLines({ lines, from: 'pt', to: 'es' }), ['a', 'b']);
+    assert.equal(requests.length, 2);
+  });
+
+  test('todos los modelos sin cuota: 429 con la espera más corta', async () => {
+    queue(
+      groqResponse({ error: { message: 'x' } }, { status: 429, headers: { 'retry-after': '400' } }),
+      groqResponse({ error: { message: 'x' } }, { status: 429, headers: { 'retry-after': '90' } }),
+      groqResponse({ error: { message: 'x' } }, { status: 429, headers: { 'retry-after': '600' } })
+    );
+    await assert.rejects(translateSubtitleLines({ lines, from: 'pt', to: 'es' }), (error) => {
+      assert.equal(error.status, 429);
+      assert.ok(error.retryAfterMs > 80_000 && error.retryAfterMs <= 90_000, String(error.retryAfterMs));
+      return true;
+    });
   });
 });
 

@@ -143,7 +143,7 @@ export default function TranscriptLyrics({
           }`}
         >
           {lineTranslations?.[lineIndex]
-            || (lineTranslationStatus === 'error' ? t('No se pudo traducir este subtítulo.') : t('Traduciendo…'))}
+            || (lineTranslationStatus === 'loading' ? t('Traduciendo…') : t('No se pudo traducir este subtítulo.'))}
         </p>
       )}
       {!hideTranslation && translation && (

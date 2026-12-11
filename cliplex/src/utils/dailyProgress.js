@@ -23,17 +23,33 @@ export function getDayPoints(day) {
   return (day?.clips || 0) + (day?.challenges || 0);
 }
 
-/** Suma actividad a un día (devuelve un nuevo objeto `days`, recortado a los últimos días). */
-export function addActivity(days, dayKey, { clips = 0, challenges = 0, correct = 0 }) {
+function addToMap(map, key, amount) {
+  if (key === undefined || key === null || key === '' || !amount) return map;
+  return { ...(map || {}), [key]: (map?.[key] || 0) + amount };
+}
+
+/**
+ * Suma actividad a un día (devuelve un nuevo objeto `days`, recortado a los últimos días).
+ * Además de los totales, guarda para las estadísticas (opcionales, los días antiguos no los
+ * tienen): `hours` (actividad por hora del día), `langs` (videos por idioma), `games`
+ * ({ [juego]: { played, correct } }; 'feed' = retos del feed) y `minutes` activos.
+ */
+export function addActivity(days, dayKey, { clips = 0, challenges = 0, correct = 0, minutes = 0, hour, lang, game }) {
   const current = days?.[dayKey] || EMPTY_DAY;
-  const next = {
-    ...(days || {}),
-    [dayKey]: {
-      clips: current.clips + clips,
-      challenges: current.challenges + challenges,
-      correct: current.correct + correct
-    }
+  const day = {
+    ...current,
+    clips: current.clips + clips,
+    challenges: current.challenges + challenges,
+    correct: current.correct + correct
   };
+  if (minutes) day.minutes = (current.minutes || 0) + minutes;
+  if (Number.isInteger(hour) && hour >= 0 && hour < 24) day.hours = addToMap(current.hours, hour, clips + challenges);
+  if (lang && clips) day.langs = addToMap(current.langs, lang, clips);
+  if (game && challenges) {
+    const previous = current.games?.[game] || { played: 0, correct: 0 };
+    day.games = { ...(current.games || {}), [game]: { played: previous.played + challenges, correct: previous.correct + correct } };
+  }
+  const next = { ...(days || {}), [dayKey]: day };
   const keys = Object.keys(next).sort();
   if (keys.length > MAX_STORED_DAYS) keys.slice(0, keys.length - MAX_STORED_DAYS).forEach((key) => delete next[key]);
   return next;

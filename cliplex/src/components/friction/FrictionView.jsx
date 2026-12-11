@@ -100,7 +100,7 @@ export default function FrictionView({
         lang={lang}
         uiLang={uiLang}
         onBack={back}
-        onResult={onGameResult}
+        onResult={(key, correct) => onGameResult?.(key, correct, game.id)}
         onPlayWord={onPlayWordAudio}
         onPlaySentence={onPlaySentenceAudio}
       />

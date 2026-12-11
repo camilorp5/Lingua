@@ -2,7 +2,14 @@
 // https://console.groq.com/docs/structured-outputs
 
 const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
-const DEFAULT_MODEL = 'llama-3.3-70b-versatile';
+// Groq retiró los modelos Llama; gpt-oss-20b es el modelo de texto disponible más barato.
+const DEFAULT_MODEL = 'openai/gpt-oss-20b';
+// Traducción de subtítulos: cadena propia de modelos. Groq limita los tokens por día POR MODELO,
+// así que, si uno agota su cuota (429), se pasa al siguiente. Qwen no razona y gasta ~50 % menos.
+const DEFAULT_TRANSLATION_MODELS = ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b'];
+// Tras un 429 sin `retry-after` (o un modelo inexistente) el modelo se salta durante este tiempo.
+const DEFAULT_MODEL_COOLDOWN_MS = 60_000;
+const MISSING_MODEL_COOLDOWN_MS = 60 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 20_000;
 // Un 429 con `retry-after` corto se reintenta una vez; si la espera es mayor, se informa al llamador.
 const MAX_RATE_LIMIT_WAIT_MS = 5_000;
@@ -19,8 +26,36 @@ const JSON_SCHEMA_MODELS = new Set([
   'meta-models/muse-spark-open'
 ]);
 
+// Modelos de razonamiento: `reasoning_effort` reduce los tokens de razonamiento (cuentan para la cuota).
+const REASONING_EFFORT_MODELS = /^openai\/gpt-oss-/;
+
 export function getGroqModel() {
   return process.env.GROQ_MODEL?.trim() || DEFAULT_MODEL;
+}
+
+function parseModelList(value) {
+  return [...new Set(String(value || '').split(',').map((model) => model.trim()).filter(Boolean))];
+}
+
+/** Modelos para traducir subtítulos, en orden de preferencia (GROQ_TRANSLATION_MODELS, separados por comas). */
+export function getTranslationModels() {
+  const configured = parseModelList(process.env.GROQ_TRANSLATION_MODELS);
+  return configured.length ? configured : DEFAULT_TRANSLATION_MODELS;
+}
+
+// Modelo → instante hasta el que no se usa (cuota agotada o modelo retirado).
+const modelCooldowns = new Map();
+
+function isCoolingDown(model, now = Date.now()) {
+  const until = modelCooldowns.get(model);
+  if (until && until > now) return true;
+  if (until) modelCooldowns.delete(model);
+  return false;
+}
+
+/** Solo para pruebas. */
+export function resetModelCooldowns() {
+  modelCooldowns.clear();
 }
 
 export function isGroqConfigured() {
@@ -82,7 +117,7 @@ function parseJsonContent(content) {
   return JSON.parse(text);
 }
 
-function buildRequestBody(prompt, responseSchema, schemaName, temperature, model) {
+function buildRequestBody(prompt, responseSchema, schemaName, temperature, model, reasoningEffort) {
   const useJsonSchema = JSON_SCHEMA_MODELS.has(model);
   const systemPrompt = useJsonSchema
     ? 'Respond only with JSON that matches the provided schema.'
@@ -97,18 +132,14 @@ function buildRequestBody(prompt, responseSchema, schemaName, temperature, model
     response_format: useJsonSchema
       ? { type: 'json_schema', json_schema: { name: schemaName, schema: responseSchema, strict: false } }
       : { type: 'json_object' },
-    ...(temperature === undefined ? {} : { temperature })
+    ...(temperature === undefined ? {} : { temperature }),
+    ...(reasoningEffort && REASONING_EFFORT_MODELS.test(model) ? { reasoning_effort: reasoningEffort } : {})
   };
 }
 
-async function generateJson(prompt, responseSchema, { temperature, schemaName = 'response' } = {}) {
+async function generateJsonWithModel(model, prompt, responseSchema, { temperature, schemaName, reasoningEffort }) {
   const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) {
-    throw createError('Groq is not configured. Set GROQ_API_KEY in the server environment.', 503);
-  }
-
-  const model = getGroqModel();
-  const body = JSON.stringify(buildRequestBody(prompt, responseSchema, schemaName, temperature, model));
+  const body = JSON.stringify(buildRequestBody(prompt, responseSchema, schemaName, temperature, model, reasoningEffort));
   let rateLimitRetried = false;
   let invalidJsonRetries = 0;
 
@@ -138,10 +169,15 @@ async function generateJson(prompt, responseSchema, { temperature, schemaName = 
         continue;
       }
       throw createError(
-        `Groq rate limit reached${retryAfterMs === null ? '' : `; retry in ${Math.ceil(retryAfterMs / 1000)}s`}.`,
+        `Groq rate limit reached for ${model}${retryAfterMs === null ? '' : `; retry in ${Math.ceil(retryAfterMs / 1000)}s`}.`,
         429,
-        { retryAfterMs: retryAfterMs ?? undefined }
+        { retryAfterMs: retryAfterMs ?? undefined, model }
       );
+    }
+
+    // Modelo retirado o sin acceso: se prueba el siguiente de la cadena.
+    if (response.status === 404 || data?.error?.code === 'model_not_found' || data?.error?.code === 'model_decommissioned') {
+      throw createError(data?.error?.message || `Groq model ${model} is not available.`, 502, { model, modelUnavailable: true });
     }
 
     // Groq devuelve 400 `json_validate_failed` cuando el modelo no logró generar JSON válido.
@@ -175,6 +211,38 @@ async function generateJson(prompt, responseSchema, { temperature, schemaName = 
     }
     invalidJsonRetries += 1;
   }
+}
+
+/**
+ * Pide a Groq un JSON que cumpla `responseSchema`. `models` es la cadena de modelos a probar en
+ * orden: si uno responde 429 (cuota agotada) o ya no existe, se intenta con el siguiente.
+ */
+async function generateJson(prompt, responseSchema, { temperature, schemaName = 'response', models, reasoningEffort } = {}) {
+  if (!process.env.GROQ_API_KEY) {
+    throw createError('Groq is not configured. Set GROQ_API_KEY in the server environment.', 503);
+  }
+
+  const chain = models?.length ? models : [getGroqModel()];
+  const available = chain.filter((model) => !isCoolingDown(model));
+  // Si todos están en pausa se prueba igualmente el primero (la pausa es una estimación).
+  const candidates = available.length ? available : chain.slice(0, 1);
+  let lastError;
+  for (const model of candidates) {
+    try {
+      return await generateJsonWithModel(model, prompt, responseSchema, { temperature, schemaName, reasoningEffort });
+    } catch (error) {
+      const retryable = error.status === 429 || error.modelUnavailable;
+      if (!retryable) throw error;
+      const cooldownMs = error.modelUnavailable ? MISSING_MODEL_COOLDOWN_MS : (error.retryAfterMs ?? DEFAULT_MODEL_COOLDOWN_MS);
+      modelCooldowns.set(model, Date.now() + cooldownMs);
+      if (candidates.length > 1) console.warn(`[Groq] ${model} no disponible (${error.status}); se prueba el siguiente modelo.`);
+      lastError = error;
+    }
+  }
+  // Ningún modelo respondió: se informa la espera más corta entre los que se probaron.
+  const waits = candidates.map((model) => (modelCooldowns.get(model) || 0) - Date.now()).filter((ms) => ms > 0);
+  if (lastError?.status === 429 && waits.length) lastError.retryAfterMs = Math.min(...waits);
+  throw lastError;
 }
 
 export async function translateText(text, targetLang, uiLang) {
@@ -303,7 +371,7 @@ ${lines.map((line, index) => `${index + 1}. ${line}`).join('\n')}`,
       properties: { translations: { type: 'array', items: { type: 'string' } } },
       required: ['translations']
     },
-    { temperature: 0.2, schemaName: 'subtitle_translations' }
+    { temperature: 0.2, schemaName: 'subtitle_translations', models: getTranslationModels(), reasoningEffort: 'low' }
   );
   return result.translations;
 }

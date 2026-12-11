@@ -140,9 +140,9 @@ export default function App() {
   const progress = useDailyProgress(activeProfileId, learningSettings.dailyGoal);
   const recordClipWatched = progress.recordClipWatched;
   const handleClipWatched = useCallback((clipKey) => {
-    recordClipWatched(clipKey);
+    recordClipWatched(clipKey, targetLang);
     recordWatched(clipKey);
-  }, [recordClipWatched, recordWatched]);
+  }, [recordClipWatched, recordWatched, targetLang]);
 
   const resetDeck = () => {
     setActiveWordIndex(0);
@@ -596,7 +596,7 @@ export default function App() {
               statuses={wordStatuses}
               onPlayWordAudio={(word) => playWordAudio(word, vaultLanguage)}
               onPlaySentenceAudio={(sentence) => playClipAudio(sentence, vaultLanguage, 0.9)}
-              onGameResult={(key, correct) => progress.recordChallenge(correct)}
+              onGameResult={(key, correct, game) => progress.recordChallenge(correct, game)}
               onGoToVault={() => setActiveTab('vault')}
             />
           )}
