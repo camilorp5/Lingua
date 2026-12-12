@@ -3,6 +3,7 @@ import {
   EVALUATION_DURATION_MS,
   getActiveStatuses,
   getAvailability,
+  getMasteryLevel,
   isValidSchedule,
   scoreEvaluation,
   toStoredWordResults
@@ -89,6 +90,19 @@ export default function useWeeklyEvaluation(profileId, { onFinished } = {}) {
     });
     return result;
   }, [now, profileData]);
+
+  // Nivel de cada palabra según su último resultado: { idioma: { clave: 'mastered' | 'consolidating' | 'yellow' | 'red' } }.
+  const levelsByLanguage = useMemo(() => {
+    const result = {};
+    Object.entries(profileData.languages || {}).forEach(([lang, data]) => {
+      result[lang] = {};
+      Object.entries(data.words || {}).forEach(([key, wordResult]) => {
+        const level = getMasteryLevel(wordResult);
+        if (level) result[lang][key] = level;
+      });
+    });
+    return result;
+  }, [profileData]);
 
   const activeSession = session && session.profileId === profileId ? session : null;
 
@@ -190,6 +204,7 @@ export default function useWeeklyEvaluation(profileId, { onFinished } = {}) {
     getLanguageData,
     getLanguageAvailability,
     statusesByLanguage,
+    levelsByLanguage,
     now,
     session: activeSession,
     startSession,

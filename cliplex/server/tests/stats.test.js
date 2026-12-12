@@ -100,7 +100,7 @@ test('bóveda: estados, crecimiento y palabras más difíciles', () => {
   };
   // Último resultado guardado (una verde que ya toca repasar sigue contando como dominada).
   const results = { pt: { words: { saudade: { status: 'red' }, boné: { status: 'green', nextDueAt: '2026-01-01' } } } };
-  assert.deepEqual(getStatusBreakdown(vaults, results), { green: 1, yellow: 0, red: 1, none: 2 });
+  assert.deepEqual(getStatusBreakdown(vaults, results), { mastered: 0, green: 1, yellow: 0, red: 1, none: 2 });
   // "polvo" (pt) no tiene fecha: cuenta desde el principio.
   assert.deepEqual(getVaultGrowth(vaults, 3, TODAY).map((item) => item.value), [2, 3, 4]);
   const languages = { pt: { words: { saudade: { ratio: 0.2, status: 'red' }, boné: { ratio: 0.9, status: 'green' } } } };

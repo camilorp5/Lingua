@@ -143,18 +143,20 @@ export function getLanguageClips(days, rangeDays, todayKey = getDayKey()) {
 }
 
 /**
- * Palabras de la bóveda por el color de su ÚLTIMA evaluación: { green, yellow, red, none }.
+ * Palabras de la bóveda por el nivel de su ÚLTIMA evaluación: { mastered, green, yellow, red,
+ * none }. `mastered`: verdes con meses de racha (dominadas); `green`: verdes aún en consolidación.
  * `languages`: { [idioma]: { words: { [clave]: { status } } } } (datos guardados de la evaluación
  * semanal). Se usa el último resultado y no el color vigente: una palabra dominada sigue contando
  * como dominada aunque esta semana le toque repaso.
  */
 export function getStatusBreakdown(vaults, languages) {
-  const counts = { green: 0, yellow: 0, red: 0, none: 0 };
+  const counts = { mastered: 0, green: 0, yellow: 0, red: 0, none: 0 };
   for (const [lang, words] of Object.entries(vaults || {})) {
     const results = languages?.[lang]?.words || {};
     for (const entry of words || []) {
       const key = entry.word.toLocaleLowerCase();
-      const status = (results[key] || results[`${lang}:${key}`])?.status;
+      const result = results[key] || results[`${lang}:${key}`];
+      const status = result?.status === 'green' && result.mastered ? 'mastered' : result?.status;
       counts[status in counts && status !== 'none' ? status : 'none'] += 1;
     }
   }

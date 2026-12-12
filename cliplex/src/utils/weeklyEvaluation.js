@@ -3,37 +3,41 @@
 import { getCardContent, getWordKey } from './flashcards.js';
 import { containsHangul } from '../../shared/hangul.js';
 import { t, tk } from '../i18n/index.js';
-import { hideWordInText } from './games/hideWord.js';
+import { hideWordInText, revealsWord } from './games/hideWord.js';
 
-// Duración de la prueba: ~30 s por pregunta, entre 10 y 45 minutos (se evalúan todas las
+// Duración de la prueba: ~30 s por pregunta, entre 10 y 60 minutos (se evalúan todas las
 // palabras que tocan esa semana, así que el tamaño varía).
 export const EVALUATION_DURATION_MS = 10 * 60 * 1000;
-export const MAX_EVALUATION_DURATION_MS = 45 * 60 * 1000;
+export const MAX_EVALUATION_DURATION_MS = 60 * 60 * 1000;
 const SECONDS_PER_QUESTION = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_MS = 7 * DAY_MS;
-// Hasta este número de palabras, 2 preguntas por palabra; con más, 1 (para que la prueba no se
-// haga eterna).
-const TWO_QUESTIONS_MAX_WORDS = 15;
+// Cada palabra lleva 2 preguntas de producción. Hasta este número de palabras, además, una de
+// comprensión (para que la prueba no se haga eterna con bóvedas grandes).
+const PRODUCTION_PER_WORD = 2;
+const WITH_COMPREHENSION_MAX_WORDS = 15;
 
-// --- Repaso espaciado por semanas -------------------------------------------
-// Todas las palabras se evalúan cada semana hasta que el usuario demuestra que las domina
-// varias semanas seguidas (racha de verdes). Desde entonces el intervalo crece:
-//   racha 1-2 → cada semana · 3 → cada 2 semanas · 4 → cada 3 · 5 → cada 4 · 6 → cada 6
-//   · 7 → cada 8 · 8 o más → cada 12 semanas.
-// Un amarillo devuelve la palabra a la prueba semanal (a un verde de volver a espaciarse);
-// un rojo reinicia la racha.
-export const MASTERY_STREAK = 3;
-const INTERVAL_WEEKS_BY_STREAK = [1, 1, 1, 2, 3, 4, 6, 8, 12];
+// --- Repaso espaciado y dominio a largo plazo -----------------------------------
+// Un verde significa «esta semana la recordaste y la usaste», no «la dominas». Cada verde
+// seguido (racha) aleja la siguiente prueba para comprobar que la palabra sigue ahí con el
+// paso del tiempo:
+//   racha 1 → 1 semana · 2 → 2 · 3 → 3 · 4 → 5 · 5 → 8 · 6 → 12 · 7 o más → 16 semanas.
+// Una palabra está DOMINADA solo cuando lleva al menos MASTERY_STREAK verdes seguidos que
+// abarcan MASTERY_MIN_DAYS días o más (unos 2-3 meses recordándola y usándola). Aun dominada
+// se sigue evaluando (cada 3-4 meses) y sigue saliendo en videos y flashcards; un amarillo le
+// quita el dominio y acorta el intervalo, y un rojo reinicia la racha.
+export const MASTERY_STREAK = 4;
+export const MASTERY_MIN_DAYS = 60;
+const INTERVAL_WEEKS_BY_STREAK = [1, 1, 2, 3, 5, 8, 12, 16];
 export const MAX_INTERVAL_WEEKS = INTERVAL_WEEKS_BY_STREAK[INTERVAL_WEEKS_BY_STREAK.length - 1];
 // Margen al comparar fechas: una palabra semanal toca en la prueba siguiente aunque esta se
 // haga unos días antes o después dentro de su semana.
 const DUE_TOLERANCE_MS = 3 * DAY_MS;
-const MAX_MATCHING_PAIRS = 4;
 const MAX_OPTIONS = 4;
 export const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 
-// Aciertos de una palabra (proporción) para cada color.
+// Aciertos de una palabra (proporción) para cada color. Ojo: además, una palabra solo es verde
+// si acierta TODAS sus preguntas (ver classifyWord).
 export const GREEN_THRESHOLD = 0.8;
 export const YELLOW_THRESHOLD = 0.5;
 
@@ -48,8 +52,24 @@ export const QUESTION_TYPE_LABELS = {
   listening: tk('Listening'),
   speaking: tk('Speaking'),
   'fill-blank': tk('Completa la frase'),
-  unscramble: tk('Ordena las letras')
+  unscramble: tk('Ordena las letras'),
+  recall: tk('Escribe la palabra'),
+  translate: tk('Tradúcela'),
+  'correct-usage': tk('¿Dónde está bien usada?')
 };
+
+// Evaluación sin IA: todas las respuestas se corrigen de forma objetiva.
+// Producción activa: hay que RECORDAR la palabra sin verla y escribirla (o decirla) a partir de
+// su significado, de su traducción o de una frase con hueco. Las tildes y la ortografía cuentan.
+// Comprensión: elegir el significado, la palabra entre otras de forma parecida, la frase en la
+// que está bien usada, o escribirla al oírla.
+// Una palabra solo es verde si acierta TODAS sus preguntas (las de producción incluidas).
+export const PRODUCTION_TYPES = new Set(['recall', 'translate', 'fill-blank', 'speaking']);
+
+/** 'production' o 'recognition' según el tipo de pregunta. */
+export function getQuestionSkill(type) {
+  return PRODUCTION_TYPES.has(type) ? 'production' : 'recognition';
+}
 
 // --- Horario semanal ---------------------------------------------------------
 
@@ -108,12 +128,32 @@ export function getIntervalWeeks(streak) {
   return INTERVAL_WEEKS_BY_STREAK[Math.min(safe, INTERVAL_WEEKS_BY_STREAK.length - 1)];
 }
 
-/** Nueva racha tras una prueba: verde suma, amarillo vuelve a semanal, rojo reinicia. */
+/** Nueva racha tras una prueba: verde suma, amarillo resta dos, rojo reinicia. */
 export function getNextStreak(previousStreak, status) {
   const previous = Number.isInteger(previousStreak) && previousStreak > 0 ? previousStreak : 0;
   if (status === 'green') return previous + 1;
-  if (status === 'yellow') return Math.min(previous, MASTERY_STREAK - 1);
+  if (status === 'yellow') return Math.max(0, previous - 2);
   return 0;
+}
+
+/**
+ * ¿Dominada? Racha de al menos MASTERY_STREAK verdes que empezó hace MASTERY_MIN_DAYS días o
+ * más (`greenSince`: primer verde de la racha; `at`: momento de la última prueba, en ms).
+ */
+export function isMasteredStreak(streak, greenSince, at) {
+  const since = Date.parse(greenSince || '');
+  return Number.isInteger(streak) && streak >= MASTERY_STREAK
+    && !Number.isNaN(since) && at - since >= MASTERY_MIN_DAYS * DAY_MS;
+}
+
+/**
+ * Nivel de una palabra según su último resultado: 'mastered' (dominada), 'consolidating'
+ * (verde, pero aún sin meses de racha), 'yellow', 'red' o null (sin evaluar).
+ */
+export function getMasteryLevel(result) {
+  if (!result?.status) return null;
+  if (result.status === 'green') return result.mastered ? 'mastered' : 'consolidating';
+  return result.status === 'yellow' || result.status === 'red' ? result.status : null;
 }
 
 /**
@@ -137,8 +177,9 @@ export function isWordDue(result, now) {
 }
 
 /**
- * Color vigente de una palabra según su último resultado: 'green' (dominada y descansando
- * hasta su próxima prueba), 'yellow', 'red' o null (sin evaluar, o verde a la que ya le toca).
+ * Color vigente de una palabra según su último resultado: 'green' (acertada y esperando su
+ * próxima prueba; sigue saliendo en el feed y en las flashcards, solo que menos), 'yellow',
+ * 'red' o null (sin evaluar, o verde a la que ya le toca).
  */
 export function getActiveStatus(result, now) {
   if (!result?.status) return null;
@@ -179,9 +220,9 @@ export function selectEvaluationWords(vaultWords, wordResults, now, { max = Infi
     .map(({ entry }) => entry);
 }
 
-/** Preguntas por palabra según cuántas palabras entran en la prueba. */
+/** Preguntas por palabra según cuántas palabras entran en la prueba (2 de producción + 1 de comprensión). */
 export function getQuestionsPerWord(wordCount) {
-  return wordCount <= TWO_QUESTIONS_MAX_WORDS ? 2 : 1;
+  return PRODUCTION_PER_WORD + (wordCount <= WITH_COMPREHENSION_MAX_WORDS ? 1 : 0);
 }
 
 /** Duración de una prueba con este número de preguntas. */
@@ -193,20 +234,26 @@ export function getEvaluationDurationMs(questionCount) {
 }
 
 // --- Feed: frecuencia según el color ----------------------------------------
+// Ninguna palabra desaparece del feed: verlas en contexto real es lo que las mantiene vivas.
+// El color solo cambia cuántos clips salen y cuándo.
 
-/** Orden en la cola del feed: rojas primero, amarillas al final (estable). */
+/** Orden en la cola del feed: rojas primero, luego sin evaluar, amarillas y verdes (estable). */
 export function sortByFeedPriority(words, statuses) {
-  const priority = (word) => ({ red: 0, yellow: 2 }[statuses?.[word.toLocaleLowerCase()]] ?? 1);
+  const priority = (word) => ({ red: 0, yellow: 2, green: 3 }[statuses?.[word.toLocaleLowerCase()]] ?? 1);
   return words
     .map((word, index) => ({ word, index }))
     .sort((left, right) => priority(left.word) - priority(right.word) || left.index - right.index)
     .map(({ word }) => word);
 }
 
-/** Amarillas: menos clips (40 %, mínimo 2). El resto, todos. */
+// Parte de los clips de una palabra que entra en el feed según su color (mínimo 2).
+const CLIP_SHARE_BY_STATUS = { yellow: 0.6, green: 0.4 };
+
+/** Amarillas: 60 % de los clips; verdes: 40 % (repaso de mantenimiento). Mínimo 2. El resto, todos. */
 export function limitClipsForStatus(clips, status) {
-  if (status !== 'yellow' || clips.length <= 2) return clips;
-  return clips.slice(0, Math.max(2, Math.ceil(clips.length * 0.4)));
+  const share = CLIP_SHARE_BY_STATUS[status];
+  if (!share || clips.length <= 2) return clips;
+  return clips.slice(0, Math.max(2, Math.ceil(clips.length * share)));
 }
 
 /**
@@ -248,22 +295,38 @@ function levenshtein(left, right) {
   return previous[right.length];
 }
 
-/** Respuesta escrita: sin mayúsculas ni tildes, y se perdona una letra en palabras largas. */
-export function isTextAnswerCorrect(answer, expected) {
-  const given = normalizeAnswer(answer);
-  const target = normalizeAnswer(expected);
-  if (!given || !target) return false;
-  if (given === target) return true;
-  return target.length >= 6 && levenshtein(given, target) <= 1;
+/** Forma exacta: minúsculas y sin signos alrededor, pero CON tildes (é ≠ e). */
+function strictForm(value) {
+  return String(value ?? '')
+    .normalize('NFC')
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .trim();
 }
 
-/** Lo dicho por voz contiene la palabra (o casi). */
+/**
+ * Respuesta escrita: exacta. Solo se ignoran mayúsculas, espacios y signos; las tildes y
+ * cualquier letra de más o de menos cuentan como error.
+ */
+export function isTextAnswerCorrect(answer, expected) {
+  const given = strictForm(answer);
+  return Boolean(given) && given === strictForm(expected);
+}
+
+/** ¿Falla solo por las tildes? (para explicarlo en la corrección; sigue contando como error). */
+export function isOnlyAccentError(answer, expected) {
+  const given = normalizeAnswer(answer);
+  return Boolean(given) && !isTextAnswerCorrect(answer, expected) && given === normalizeAnswer(expected);
+}
+
+/**
+ * Lo dicho por voz: alguna alternativa del reconocedor contiene la palabra completa. Las tildes
+ * se ignoran (el reconocedor no siempre las pone), pero no se perdona ninguna letra.
+ */
 export function isSpokenAnswerCorrect(transcript, expected) {
-  const spoken = normalizeAnswer(transcript);
   const target = normalizeAnswer(expected);
-  if (!spoken || !target) return false;
-  if (` ${spoken} `.includes(` ${target} `)) return true;
-  return spoken.split(' ').some((token) => isTextAnswerCorrect(token, target));
+  if (!target) return false;
+  return String(transcript ?? '').split('|').some((alternative) => ` ${normalizeAnswer(alternative)} `.includes(` ${target} `));
 }
 
 function escapeRegExp(value) {
@@ -294,143 +357,180 @@ function shuffle(items, random = Math.random) {
   return result;
 }
 
-function scramble(word, random) {
-  const letters = [...word];
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    const candidate = shuffle(letters, random).join('');
-    if (candidate.toLocaleLowerCase() !== word.toLocaleLowerCase()) return candidate;
-  }
-  return [...letters].reverse().join('');
-}
-
 // --- Generación de preguntas ---------------------------------------------
 
-function toItem(entry) {
+function toItem(entry, uiLang) {
   const content = getCardContent(entry);
+  const word = entry.word.trim();
+  const translation = uiLang ? String(entry.dictionaryMeaning?.[uiLang] || '').trim() : '';
+  const blank = createBlank(content.example, entry.word);
   return {
     key: getWordKey(entry),
-    word: entry.word.trim(),
+    word,
     // Sin la palabra dentro: el significado se usa como pista y como opción.
     meaning: hideWordInText(content.meaning, entry.word),
-    blank: createBlank(content.example, entry.word)
+    // Traducción al idioma de la interfaz, salvo que sea un calco de la palabra.
+    translation: translation && !revealsWord(translation, word) ? translation : '',
+    blank,
+    // Frase de ejemplo tal cual (para «¿Dónde está bien usada?»).
+    sentence: blank ? content.example.trim() : ''
   };
 }
 
+function wordDistance(left, right) {
+  return levenshtein(normalizeAnswer(left), normalizeAnswer(right));
+}
+
+/** Otras palabras ordenadas de más a menos parecidas en la forma (las más fáciles de confundir). */
+function bySimilarForm(item, others, random) {
+  return shuffle(others, random)
+    .map((other, index) => ({ other, index, distance: wordDistance(item.word, other.word) }))
+    .sort((left, right) => left.distance - right.distance || left.index - right.index)
+    .map(({ other }) => other);
+}
+
 function pickOptions(correct, distractors, random) {
-  const options = shuffle([correct, ...shuffle(distractors, random).slice(0, MAX_OPTIONS - 1)], random);
+  const options = shuffle([correct, ...distractors.slice(0, MAX_OPTIONS - 1)], random);
   return { options, correctIndex: options.indexOf(correct) };
 }
 
+/** La palabra en el hueco de otra frase, con mayúscula si el hueco abre la frase. */
+function fillBlankWith(blankText, word) {
+  const index = blankText.indexOf('_____');
+  const atStart = !/[\p{L}\p{N}]/u.test(blankText.slice(0, index));
+  const form = atStart ? word.charAt(0).toLocaleUpperCase() + word.slice(1) : word;
+  return blankText.replace('_____', form);
+}
+
 /**
- * Preguntas de la prueba. `words` son las palabras evaluadas; `pool` (toda la bóveda del
- * idioma) aporta las opciones incorrectas. `canSpeak`: el navegador reconoce voz.
+ * Preguntas de la prueba, sin IA: todas se corrigen de forma objetiva. `words` son las palabras
+ * evaluadas; `pool` (toda la bóveda del idioma) aporta las opciones incorrectas y las frases
+ * de otras palabras. `canSpeak`: el navegador reconoce voz. `uiLang`: idioma de la interfaz
+ * (para las traducciones). `previous`: resultados guardados ({ clave: resultado }).
+ *
+ * Cada palabra lleva DOS preguntas de producción distintas (escribirla a partir del
+ * significado, de la traducción o de una frase con hueco, o decirla) y, si la prueba no es muy
+ * larga, una de comprensión (en qué frase está bien usada, elegir el significado, elegirla
+ * entre palabras parecidas o escribirla al oírla). Las de producción van primero: así las
+ * opciones de las otras no regalan la respuesta. A las que ya estaban en verde se les quita la
+ * pista del significado en la frase con hueco: solo el contexto.
  */
 export function buildEvaluationQuestions(words, {
   pool = words,
   canSpeak = false,
+  uiLang = '',
+  previous = {},
   random = Math.random,
-  questionsPerWord = getQuestionsPerWord(words.length)
+  withComprehension = words.length <= WITH_COMPREHENSION_MAX_WORDS
 } = {}) {
-  const items = words.filter((entry) => entry?.word?.trim()).map(toItem);
-  const poolItems = pool.filter((entry) => entry?.word?.trim()).map(toItem);
-  const questions = [];
-  const remaining = new Map(items.map((item) => [item.key, questionsPerWord]));
+  const items = words.filter((entry) => entry?.word?.trim()).map((entry) => toItem(entry, uiLang));
+  const poolItems = pool.filter((entry) => entry?.word?.trim()).map((entry) => toItem(entry, uiLang));
+  const production = [];
+  const recognition = [];
   const typeCounts = {};
   let nextId = 0;
   const add = (question) => {
-    questions.push({ id: `q${nextId += 1}`, ...question });
+    const full = { id: `q${nextId += 1}`, skill: getQuestionSkill(question.type), ...question };
+    (full.skill === 'production' ? production : recognition).push(full);
     typeCounts[question.type] = (typeCounts[question.type] || 0) + 1;
   };
+  const others = (item) => poolItems.filter((other) => other.key !== item.key);
 
-  // Emparejar: una pregunta con varias palabras (cuenta como una pregunta de cada una).
-  const withMeaning = items.filter((item) => item.meaning);
-  if (withMeaning.length >= 3) {
-    const pairs = shuffle(withMeaning, random).slice(0, MAX_MATCHING_PAIRS);
-    add({
-      type: 'matching',
-      wordKeys: pairs.map((item) => item.key),
-      pairs: pairs.map(({ key, word }) => ({ key, word })),
-      meanings: shuffle(pairs.map(({ key, meaning }) => ({ key, text: meaning })), random)
-    });
-    pairs.forEach((item) => remaining.set(item.key, remaining.get(item.key) - 1));
-  }
-
-  const otherMeanings = (item) => [...new Set(poolItems
-    .filter((other) => other.key !== item.key && other.meaning && other.meaning !== item.meaning)
-    .map((other) => other.meaning))];
-  const otherWords = (item) => [...new Set(poolItems
-    .filter((other) => other.key !== item.key)
-    .map((other) => other.word))];
-
-  const builders = {
-    'true-false': (item) => {
-      const wrongMeanings = otherMeanings(item);
-      if (!item.meaning || !wrongMeanings.length) return null;
-      const isTrue = random() < 0.5;
-      return {
-        word: item.word,
-        statement: isTrue ? item.meaning : shuffle(wrongMeanings, random)[0],
-        answer: isTrue
-      };
+  const productionBuilders = {
+    // Del significado (en el idioma que se aprende) a la palabra, sin opciones.
+    recall: (item) => (item.meaning ? { meaning: item.meaning, answer: item.word } : null),
+    // De la traducción a la palabra.
+    translate: (item) => (item.translation ? { translation: item.translation, answer: item.word } : null),
+    'fill-blank': (item, { hardened }) => (item.blank
+      ? { sentence: item.blank.text, answer: item.blank.answer, hint: hardened ? '' : item.meaning }
+      : null),
+    // Se ve el significado (o la traducción), no la palabra: hay que recordarla y decirla.
+    speaking: (item) => {
+      const cue = item.meaning || item.translation;
+      return canSpeak && cue ? { word: item.word, meaning: cue } : null;
+    }
+  };
+  const recognitionBuilders = {
+    // Su frase de ejemplo frente a frases de otras palabras con esta metida en el hueco.
+    'correct-usage': (item) => {
+      if (!item.sentence) return null;
+      const wrong = [...new Set(shuffle(others(item).filter((other) => other.blank), random)
+        .map((other) => fillBlankWith(other.blank.text, item.word)))];
+      if (wrong.length < 2) return null;
+      return { word: item.word, ...pickOptions(item.sentence, wrong, random) };
     },
+    // Del significado a la palabra, entre palabras de forma parecida.
     'multiple-choice': (item) => {
-      const distractors = otherWords(item);
-      if (!item.meaning || !distractors.length) return null;
+      const distractors = [...new Set(bySimilarForm(item, others(item), random).map((other) => other.word))]
+        .filter((word) => normalizeAnswer(word) !== normalizeAnswer(item.word));
+      if (!item.meaning || distractors.length < 2) return null;
       return { meaning: item.meaning, ...pickOptions(item.word, distractors, random) };
     },
+    // De la palabra a su significado; las opciones falsas son de palabras parecidas.
     'reverse-choice': (item) => {
-      const distractors = otherMeanings(item);
-      if (!item.meaning || !distractors.length) return null;
+      const distractors = [...new Set(bySimilarForm(item, others(item), random)
+        .map((other) => other.meaning)
+        .filter((meaning) => meaning && meaning !== item.meaning))];
+      if (!item.meaning || distractors.length < 2) return null;
       return { word: item.word, ...pickOptions(item.meaning, distractors, random) };
     },
-    'fill-blank': (item) => (item.blank
-      ? { sentence: item.blank.text, answer: item.blank.answer, hint: item.meaning }
-      : null),
-    listening: (item) => ({ word: item.word }),
-    speaking: (item) => (canSpeak ? { word: item.word, meaning: item.meaning } : null),
-    unscramble: (item) => (/^\p{L}{4,14}$/u.test(item.word)
-      ? { letters: scramble(item.word, random), answer: item.word, hint: item.meaning }
-      : null)
+    listening: (item) => ({ word: item.word })
+  };
+
+  const leastUsedFirst = (types) => shuffle(types, random)
+    .sort((left, right) => (typeCounts[left] || 0) - (typeCounts[right] || 0));
+  const build = (item, builders, type, options = {}) => {
+    const data = builders[type](item, options);
+    return data ? { type, wordKeys: [item.key], ...data } : null;
   };
 
   for (const item of shuffle(items, random)) {
-    const used = new Set();
-    while (remaining.get(item.key) > 0) {
-      // Tipos posibles para esta palabra, empezando por los menos usados en la prueba.
-      const candidates = shuffle(Object.keys(builders).filter((type) => !used.has(type)), random)
-        .sort((left, right) => (typeCounts[left] || 0) - (typeCounts[right] || 0));
-      let built = null;
-      for (const type of candidates) {
-        used.add(type);
-        const data = builders[type](item);
-        if (data) {
-          built = { type, wordKeys: [item.key], ...data };
+    const hardened = previous?.[item.key]?.status === 'green';
+    // 1) Dos de producción: una en contexto (frase con hueco) si se puede, y otra a partir
+    //    del significado, la traducción o de viva voz.
+    const chosen = [];
+    const fromContext = build(item, productionBuilders, 'fill-blank', { hardened });
+    if (fromContext) chosen.push(fromContext);
+    for (const type of leastUsedFirst(['recall', 'translate', 'speaking'])) {
+      if (chosen.length >= PRODUCTION_PER_WORD) break;
+      const question = build(item, productionBuilders, type, { hardened });
+      if (question) chosen.push(question);
+    }
+    chosen.forEach(add);
+
+    // 2) Comprensión (o, si no hubo ninguna de producción, al menos esta).
+    if (withComprehension || !chosen.length) {
+      const preferred = ['correct-usage', ...leastUsedFirst(['multiple-choice', 'reverse-choice', 'listening'])];
+      for (const type of preferred) {
+        const question = build(item, recognitionBuilders, type);
+        if (question) {
+          add(question);
           break;
         }
       }
-      if (!built) break;
-      add(built);
-      remaining.set(item.key, remaining.get(item.key) - 1);
     }
   }
-  return shuffle(questions, random);
+  return [...shuffle(production, random), ...shuffle(recognition, random)];
 }
 
 // --- Corrección y clasificación ------------------------------------------
 
-/** [{ key, correct }] de una pregunta con la respuesta dada (undefined = sin responder). */
+/** [{ key, correct, skill }] de una pregunta con la respuesta dada (undefined = sin responder). */
 export function gradeQuestion(question, answer) {
-  const single = (correct) => [{ key: question.wordKeys[0], correct: Boolean(correct) }];
+  const skill = question.skill || getQuestionSkill(question.type);
+  const single = (correct) => [{ key: question.wordKeys[0], correct: Boolean(correct), skill }];
   switch (question.type) {
     case 'true-false':
       return single(answer === question.answer);
     case 'multiple-choice':
     case 'reverse-choice':
+    case 'correct-usage':
       return single(answer === question.correctIndex);
     case 'matching':
       return question.pairs.map(({ key }) => ({
         key,
-        correct: question.meanings[answer?.[key]]?.key === key
+        correct: question.meanings[answer?.[key]]?.key === key,
+        skill
       }));
     case 'listening':
       return single(isTextAnswerCorrect(answer, question.word));
@@ -438,6 +538,8 @@ export function gradeQuestion(question, answer) {
       return single(isSpokenAnswerCorrect(answer, question.word));
     case 'fill-blank':
     case 'unscramble':
+    case 'recall':
+    case 'translate':
       return single(isTextAnswerCorrect(answer, question.answer));
     default:
       return single(false);
@@ -451,8 +553,18 @@ export function classifyRatio(ratio) {
 }
 
 /**
- * Resultado de la prueba: aciertos totales y, por palabra, { word, correct, total, ratio, status }.
- * Las preguntas sin responder cuentan como fallos.
+ * Color de una palabra en una prueba. Exigente: verde solo si acierta TODAS sus preguntas y al
+ * menos una era de producción. Si falla alguna, amarillo con al menos la mitad bien; si no, rojo.
+ */
+export function classifyWord(stats) {
+  const production = stats.production || { correct: 0, total: 0 };
+  if (stats.total > 0 && stats.correct === stats.total && production.total > 0) return 'green';
+  return stats.ratio >= YELLOW_THRESHOLD ? 'yellow' : 'red';
+}
+
+/**
+ * Resultado de la prueba: aciertos totales y, por palabra, { word, correct, total, ratio,
+ * production, recognition, status }. Las preguntas sin responder cuentan como fallos.
  */
 export function scoreEvaluation(questions, answers, words) {
   const names = new Map(words.map((entry) => [getWordKey(entry), entry.word]));
@@ -462,11 +574,20 @@ export function scoreEvaluation(questions, answers, words) {
   const graded = questions.map((question) => {
     const results = gradeQuestion(question, answers[question.id]);
     results.forEach((result) => {
-      const stats = perWord[result.key] || (perWord[result.key] = { word: names.get(result.key) || result.key, correct: 0, total: 0 });
+      const stats = perWord[result.key] || (perWord[result.key] = {
+        word: names.get(result.key) || result.key,
+        correct: 0,
+        total: 0,
+        production: { correct: 0, total: 0 },
+        recognition: { correct: 0, total: 0 }
+      });
+      const skill = stats[result.skill] || stats.recognition;
       stats.total += 1;
+      skill.total += 1;
       total += 1;
       if (result.correct) {
         stats.correct += 1;
+        skill.correct += 1;
         correct += 1;
       }
     });
@@ -474,27 +595,40 @@ export function scoreEvaluation(questions, answers, words) {
   });
   Object.values(perWord).forEach((stats) => {
     stats.ratio = stats.total ? stats.correct / stats.total : 0;
-    stats.status = classifyRatio(stats.ratio);
+    stats.status = classifyWord(stats);
   });
   return { correct, total, perWord, graded };
 }
 
 /**
- * Resultados por palabra para guardar, con la racha y la próxima fecha de evaluación.
- * `previous`: resultados guardados antes de esta prueba. `weekStart`: inicio (fecha del
- * horario) de la semana de esta prueba; el intervalo se cuenta desde ahí, no desde el día en
- * que se hizo, para que una prueba hecha tarde no retrase la siguiente.
+ * Resultados por palabra para guardar, con la racha, el dominio y la próxima fecha de
+ * evaluación. `previous`: resultados guardados antes de esta prueba. `weekStart`: inicio (fecha
+ * del horario) de la semana de esta prueba; el intervalo se cuenta desde ahí, no desde el día
+ * en que se hizo, para que una prueba hecha tarde no retrase la siguiente.
  */
 export function toStoredWordResults(perWord, evaluatedAt, { previous = {}, weekStart = evaluatedAt } = {}) {
   const stored = {};
   Object.entries(perWord).forEach(([key, stats]) => {
-    const streak = getNextStreak(previous?.[key]?.streak, stats.status);
+    const before = previous?.[key];
+    const streak = getNextStreak(before?.streak, stats.status);
+    // Inicio de la racha de verdes: se mantiene mientras siga verde (resultados antiguos sin
+    // `greenSince`: la fecha de su último verde).
+    const greenSince = stats.status !== 'green'
+      ? null
+      : before?.status === 'green' && (before.greenSince || before.evaluatedAt)
+        ? before.greenSince || before.evaluatedAt
+        : new Date(evaluatedAt).toISOString();
+    const mastered = stats.status === 'green' && isMasteredStreak(streak, greenSince, evaluatedAt);
     const intervalWeeks = stats.status === 'green' ? getIntervalWeeks(streak) : 1;
     stored[key] = {
       status: stats.status,
       ratio: Math.round(stats.ratio * 100) / 100,
       evaluatedAt: new Date(evaluatedAt).toISOString(),
       streak,
+      greenSince,
+      mastered,
+      masteredAt: mastered ? before?.masteredAt || new Date(evaluatedAt).toISOString() : null,
+      production: stats.production ? { ...stats.production } : { correct: 0, total: 0 },
       intervalWeeks,
       dueAt: new Date(weekStart + intervalWeeks * WEEK_MS - DUE_TOLERANCE_MS).toISOString()
     };

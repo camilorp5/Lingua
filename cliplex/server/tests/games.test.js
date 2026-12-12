@@ -1,8 +1,8 @@
 // Juegos de Fricción (src/utils/games/*).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { blankWordInSentence, createRandom, getClue, pickGameEntries, toGridForm } from '../../src/utils/games/gameWords.js';
-import { findPlacementForSelection, generateWordSearch, getLineCells } from '../../src/utils/games/wordSearch.js';
+import { blankWordInSentence, createRandom, enrichEntriesWithClues, getClue, hasClue, pickGameEntries, toGridForm } from '../../src/utils/games/gameWords.js';
+import { findPlacementForSelection, generateWordSearch, getLineCells, planOrientations } from '../../src/utils/games/wordSearch.js';
 import { generateCrossword, getClueCells, isClueSolved, crosswordCellKey } from '../../src/utils/games/crossword.js';
 import {
   buildMemoryDeck,
@@ -44,6 +44,47 @@ test('sopa de letras: todas las palabras colocadas se leen en la cuadrícula', (
       assert.equal(read, toGridForm(placement.word));
     }
     assert.ok(puzzle.grid.every((row) => row.every((cell) => cell.length === 1)), 'sin casillas vacías');
+  }
+});
+
+test('pista: nunca el número de letras; usa pistas de la IA, categoría o traducción', async () => {
+  // Palabra inicial sin tarjeta generada (el caso de «família»): antes salía «7 letras».
+  const bare = { key: 'família', word: 'família', meaning: '', example: '', translation: 'Familia' };
+  assert.equal(getClue(bare), '', 'la traducción es un calco: no sirve de pista');
+  assert.equal(hasClue(bare), false);
+  assert.doesNotMatch(getClue({ key: 'x', word: 'xingar', meaning: '', example: '' }), /letras/);
+
+  const fetchClues = async () => ({ definition: 'Grupo de pessoas unidas por parentesco.', sentence: 'Minha ___ mora no Rio.', category: 'pessoas', synonyms: ['parentes'] });
+  const [enriched] = await enrichEntriesWithClues([bare], { lang: 'pt', fetchClues });
+  assert.equal(getClue(enriched), 'Grupo de pessoas unidas por parentesco.');
+  assert.equal(getClue({ ...bare, clues: { sentence: 'Minha família mora no Rio.' } }), 'Minha ___ mora no Rio.');
+  assert.equal(getClue({ ...bare, clues: { category: 'pessoas', synonyms: ['parentes', 'familiares'] } }), 'pessoas · Parecido a: parentes');
+  assert.equal(getClue({ key: 'boné', word: 'boné', meaning: '', example: '', translation: 'gorra' }), 'En tu idioma: gorra');
+
+  // Si el servidor falla o tarda, la entrada queda igual.
+  const [failed] = await enrichEntriesWithClues([bare], { lang: 'pt', fetchClues: async () => { throw new Error('x'); } });
+  assert.equal(failed, bare);
+  const [slow] = await enrichEntriesWithClues([bare], { lang: 'pt', fetchClues: () => new Promise(() => {}), timeoutMs: 10 });
+  assert.equal(slow, bare);
+  // Con significado no se pide nada.
+  let calls = 0;
+  await enrichEntriesWithClues([entries[0]], { lang: 'pt', fetchClues: async () => { calls += 1; return {}; } });
+  assert.equal(calls, 0);
+});
+
+test('sopa de letras: mezcla horizontales, verticales y diagonales, siempre legibles', () => {
+  assert.deepEqual(planOrientations(8, createRandom(1)).sort(), ['diagonal', 'diagonal', 'horizontal', 'horizontal', 'horizontal', 'horizontal', 'vertical', 'vertical']);
+  for (let seed = 1; seed <= 30; seed += 1) {
+    const puzzle = generateWordSearch(entries, { random: createRandom(seed) });
+    const orientations = puzzle.placements.map((placement) => placement.orientation);
+    assert.ok(orientations.filter((item) => item === 'horizontal').length >= 2, `semilla ${seed}: pocas horizontales`);
+    assert.ok(orientations.includes('diagonal'), `semilla ${seed}: sin diagonales`);
+    for (const placement of puzzle.placements) {
+      const [[startRow, startCol], [nextRow, nextCol]] = placement.cells;
+      // Nunca al revés: de izquierda a derecha y, en vertical, de arriba abajo.
+      assert.ok(nextCol >= startCol, `semilla ${seed}: ${placement.word} va hacia la izquierda`);
+      if (nextCol === startCol) assert.ok(nextRow > startRow, `semilla ${seed}: ${placement.word} va hacia arriba`);
+    }
   }
 });
 

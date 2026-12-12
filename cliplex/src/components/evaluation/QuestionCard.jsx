@@ -43,6 +43,16 @@ function TextAnswer({ value, onChange, placeholder }) {
   );
 }
 
+/** Escribir la palabra: la corrección es exacta (tildes incluidas). */
+function StrictTextAnswer(props) {
+  return (
+    <div className="flex flex-col gap-1">
+      <TextAnswer {...props} />
+      <p className="text-[11px] text-slate-500">{t('Se corrige exacta: las tildes y cada letra cuentan.')}</p>
+    </div>
+  );
+}
+
 function SpeakingAnswer({ question, value, onChange, speechLang }) {
   const [isListening, setIsListening] = useState(false);
   const [error, setError] = useState('');
@@ -81,10 +91,9 @@ function SpeakingAnswer({ question, value, onChange, speechLang }) {
 
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-sm text-slate-300">
-        {t('Pronuncia en voz alta:')} <strong className="text-2xl font-black text-white">{question.word}</strong>
-      </p>
-      {question.meaning && <p className="text-xs italic text-slate-400">{question.meaning}</p>}
+      {/* Se muestra el significado, no la palabra: hay que recordarla y decirla. */}
+      <p className="text-sm text-slate-300">{t('Di en voz alta la palabra que significa:')}</p>
+      <p className="text-base font-semibold text-white">“{question.meaning}”</p>
       <button
         type="button"
         onClick={listen}
@@ -186,10 +195,22 @@ export default function QuestionCard({ question, value, onChange, onPlayWord, sp
           </button>
         </div>
       );
-      answer = <TextAnswer value={value} onChange={onChange} placeholder={t('Escribe lo que oíste')} />;
+      answer = <StrictTextAnswer value={value} onChange={onChange} placeholder={t('Escribe lo que oíste')} />;
       break;
     case 'speaking':
       answer = <SpeakingAnswer question={question} value={value} onChange={onChange} speechLang={speechLang} />;
+      break;
+    case 'recall':
+      prompt = <p className="text-sm text-slate-300"><T k="¿Qué palabra significa “{meaning}”?" vars={{ meaning: <strong className="text-white">{question.meaning}</strong> }} /></p>;
+      answer = <StrictTextAnswer value={value} onChange={onChange} placeholder={t('Palabra')} />;
+      break;
+    case 'translate':
+      prompt = <p className="text-sm text-slate-300"><T k="Escribe en el idioma que estudias: “{text}”" vars={{ text: <strong className="text-white">{question.translation}</strong> }} /></p>;
+      answer = <StrictTextAnswer value={value} onChange={onChange} placeholder={t('Palabra')} />;
+      break;
+    case 'correct-usage':
+      prompt = <p className="text-sm text-slate-300"><T k="¿En qué frase está bien usada {word}?" vars={{ word: <strong className="text-xl text-white">{question.word}</strong> }} /></p>;
+      answer = <OptionList options={question.options} value={value} onChange={onChange} />;
       break;
     case 'fill-blank':
       prompt = (
@@ -198,7 +219,7 @@ export default function QuestionCard({ question, value, onChange, onPlayWord, sp
           {question.hint && <p className="text-xs italic text-slate-400">{t('Pista:')} {question.hint}</p>}
         </div>
       );
-      answer = <TextAnswer value={value} onChange={onChange} placeholder={t('Palabra que falta')} />;
+      answer = <StrictTextAnswer value={value} onChange={onChange} placeholder={t('Palabra que falta')} />;
       break;
     case 'unscramble':
       prompt = (
@@ -208,7 +229,7 @@ export default function QuestionCard({ question, value, onChange, onPlayWord, sp
           {question.hint && <p className="text-xs italic text-slate-400">{t('Pista:')} {question.hint}</p>}
         </div>
       );
-      answer = <TextAnswer value={value} onChange={onChange} placeholder={t('Palabra')} />;
+      answer = <StrictTextAnswer value={value} onChange={onChange} placeholder={t('Palabra')} />;
       break;
     default:
       prompt = <p className="text-sm text-slate-400">{t('Pregunta no disponible.')}</p>;

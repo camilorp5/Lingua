@@ -52,7 +52,7 @@ export default function HangmanGame({ entries, lang, onResult, onBack, onPlayWor
       ) : (
         <>
           <section className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4 text-center">
-            <p className="text-sm text-slate-300">{getClue(entry)}</p>
+            {getClue(entry) && <p className="text-sm text-slate-300">{getClue(entry)}</p>}
             <p className="text-lg tracking-widest" aria-label={t('Vidas: {lives}', { lives: HANGMAN_MAX_MISSES - state.misses })}>
               {Array.from({ length: HANGMAN_MAX_MISSES }, (_, index) => (index < HANGMAN_MAX_MISSES - state.misses ? '❤️' : '🖤')).join('')}
             </p>

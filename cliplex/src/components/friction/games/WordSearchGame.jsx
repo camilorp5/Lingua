@@ -9,6 +9,7 @@ const FOUND_COLORS = ['bg-emerald-500/70', 'bg-sky-500/70', 'bg-fuchsia-500/70',
 /**
  * Sopa de letras. Por defecto la pista es el significado (hay que recordar la palabra, no solo
  * buscarla); «Ver palabras» la hace más fácil. Se marca tocando la primera y la última letra.
+ * Las palabras se leen de izquierda a derecha o de arriba abajo, en horizontal, vertical o diagonal.
  */
 export default function WordSearchGame({ entries, onResult, onBack, onPlayWord }) {
   const [seed, setSeed] = useState(() => Date.now());
@@ -77,7 +78,7 @@ export default function WordSearchGame({ entries, onResult, onBack, onPlayWord }
         }))}
       </div>
       <p className="min-h-5 text-center text-xs font-bold text-slate-300" aria-live="polite">
-        {start ? t('Ahora toca la última letra de la palabra') : flash || t('Toca la primera letra y luego la última')}
+        {start ? t('Ahora toca la última letra de la palabra') : flash || t('Busca en horizontal, vertical y diagonal. Toca la primera letra y luego la última.')}
       </p>
 
       {done ? (
@@ -94,11 +95,12 @@ export default function WordSearchGame({ entries, onResult, onBack, onPlayWord }
             {puzzle.placements.map((placement) => {
               const isFound = found.includes(placement.key);
               const entry = entries.find((item) => item.key === placement.key);
+              const clue = getClue(entry);
               return (
                 <li key={placement.key} className={`rounded-lg px-2 py-1.5 text-xs ${isFound ? 'bg-emerald-500/10 text-emerald-300 line-through' : 'bg-slate-950 text-slate-300'}`}>
-                  {isFound || showWords
+                  {isFound || showWords || !clue
                     ? <strong>{placement.word}</strong>
-                    : <>{getClue(entry)} <span className="text-slate-500">({placement.cells.length})</span></>}
+                    : <>{clue} <span className="text-slate-500">({placement.cells.length})</span></>}
                 </li>
               );
             })}

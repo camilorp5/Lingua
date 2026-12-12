@@ -2,22 +2,32 @@ import { useEffect, useState } from 'react';
 import QuestionCard from './QuestionCard.jsx';
 import {
   EVALUATION_DURATION_MS,
+  MASTERY_MIN_DAYS,
   MASTERY_STREAK,
   QUESTION_TYPE_LABELS,
   WEEKDAYS,
   buildEvaluationQuestions,
   describeInterval,
   getEvaluationDurationMs,
+  getMasteryLevel,
   getQuestionsPerWord,
+  isOnlyAccentError,
   selectEvaluationWords
 } from '../../utils/weeklyEvaluation.js';
-import { getUiLocale, t, tk } from '../../i18n/index.js';
+import { getUiLanguage, getUiLocale, t, tk } from '../../i18n/index.js';
 import T from '../../i18n/T.jsx';
 
 const STATUS_STYLES = {
   green: { label: tk('Verde'), dot: 'bg-emerald-400', text: 'text-emerald-300', border: 'border-emerald-500/40' },
   yellow: { label: tk('Amarillo'), dot: 'bg-amber-400', text: 'text-amber-300', border: 'border-amber-500/40' },
   red: { label: tk('Rojo'), dot: 'bg-rose-500', text: 'text-rose-300', border: 'border-rose-500/40' }
+};
+// Nivel tras la prueba: un verde aislado es «en consolidación»; «dominada» exige meses de racha.
+const LEVEL_LABELS = {
+  mastered: tk('🟢 Dominada'),
+  consolidating: tk('En consolidación'),
+  yellow: tk('Casi'),
+  red: tk('Por reforzar')
 };
 const cardClass = 'flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4';
 const primaryButton = 'rounded-xl bg-amber-400 py-3 text-sm font-black text-black disabled:opacity-50';
@@ -104,13 +114,16 @@ function StatusLegend() {
   return (
     <ul className="flex flex-col gap-1.5 text-[11px] text-slate-400">
       <li><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-emerald-400" />
-        <T k="{status}: la dominas. Sin videos ni flashcards hasta su próxima prueba." vars={{ status: <strong className="text-emerald-300">{t('Verde')}</strong> }} /></li>
+        <T k="{status}: esta semana la recordaste y la usaste. Sigue en videos y flashcards (algo menos) y vuelve a la prueba cada vez más espaciada." vars={{ status: <strong className="text-emerald-300">{t('Verde')}</strong> }} /></li>
       <li><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-amber-400" />
-        <T k="{status}: casi. Aparece menos en el feed." vars={{ status: <strong className="text-amber-300">{t('Amarillo')}</strong> }} /></li>
+        <T k="{status}: la reconoces, pero aún no la produces bien. Sale algo menos en el feed." vars={{ status: <strong className="text-amber-300">{t('Amarillo')}</strong> }} /></li>
       <li><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-rose-500" />
         <T k="{status}: a repasar. Aparece más en el feed." vars={{ status: <strong className="text-rose-300">{t('Rojo')}</strong> }} /></li>
       <li className="mt-1 text-slate-500">
-        {t('Cada semana se evalúan todas tus palabras. Tras {count} semanas seguidas en verde, una palabra pasa a evaluarse cada 2 semanas; si sigue en verde, cada 3, 4, 6, 8 y hasta 12 semanas. Un amarillo la devuelve a la prueba semanal y un rojo reinicia su racha.', { count: MASTERY_STREAK })}
+        {t('Verde exige acertar todas sus preguntas, incluidas dos en las que hay que escribirla o decirla sin verla. Se corrige exacto: las tildes cuentan.')}
+      </li>
+      <li className="text-slate-500">
+        {t('Una palabra cuenta como dominada cuando sigue en verde {count} pruebas seguidas a lo largo de al menos {days} días. Aun dominada se sigue repasando; un amarillo le quita el dominio y un rojo reinicia su racha.', { count: MASTERY_STREAK, days: MASTERY_MIN_DAYS })}
       </li>
     </ul>
   );
@@ -198,7 +211,8 @@ function describeAnswer(question, answer) {
   switch (question.type) {
     case 'true-false': return t(answer ? 'Verdadero' : 'Falso');
     case 'multiple-choice':
-    case 'reverse-choice': return question.options[answer] ?? t('Sin responder');
+    case 'reverse-choice':
+    case 'correct-usage': return question.options[answer] ?? t('Sin responder');
     case 'matching': return t('Emparejamiento');
     case 'speaking': return `“${String(answer).split(' | ')[0]}”`;
     default: return String(answer);
@@ -209,7 +223,8 @@ function describeExpected(question) {
   switch (question.type) {
     case 'true-false': return t(question.answer ? 'Verdadero' : 'Falso');
     case 'multiple-choice':
-    case 'reverse-choice': return question.options[question.correctIndex];
+    case 'reverse-choice':
+    case 'correct-usage': return question.options[question.correctIndex];
     case 'matching': return question.pairs.map((pair) => `${pair.word} → ${question.meanings.find((meaning) => meaning.key === pair.key)?.text}`).join(' · ');
     case 'listening':
     case 'speaking': return question.word;
@@ -221,7 +236,11 @@ function Results({ result, onClose }) {
   const words = Object.entries(result.perWord)
     .sort(([, left], [, right]) => left.ratio - right.ratio);
   const percent = result.total ? Math.round((result.correct / result.total) * 100) : 0;
-  const counts = words.reduce((current, [, stats]) => ({ ...current, [stats.status]: (current[stats.status] || 0) + 1 }), {});
+  const levelOf = (key, stats) => getMasteryLevel(result.stored?.[key]) || stats.status;
+  const counts = words.reduce((current, [key, stats]) => {
+    const level = levelOf(key, stats);
+    return { ...current, [level]: (current[level] || 0) + 1 };
+  }, {});
 
   return (
     <div className="flex flex-col gap-3">
@@ -232,11 +251,13 @@ function Results({ result, onClose }) {
           {t('{correct} de {total} aciertos', { correct: result.correct, total: result.total })}
           {result.reason === 'timeout' ? ` · ${t('se acabó el tiempo')}` : ''}
         </p>
-        <div className="flex gap-3 text-xs font-bold">
-          {['green', 'yellow', 'red'].map((status) => (
-            <span key={status} className={STATUS_STYLES[status].text}>
-              {counts[status] || 0} {t(STATUS_STYLES[status].label).toLowerCase()}
-            </span>
+        <div className="flex flex-wrap justify-center gap-3 text-xs font-bold">
+          {[['mastered', 'green'], ['consolidating', 'green'], ['yellow', 'yellow'], ['red', 'red']].map(([level, color]) => (
+            counts[level] ? (
+              <span key={level} className={STATUS_STYLES[color].text}>
+                {counts[level]} · {t(LEVEL_LABELS[level])}
+              </span>
+            ) : null
           ))}
         </div>
       </section>
@@ -252,11 +273,16 @@ function Results({ result, onClose }) {
               </span>
               <span className="flex flex-col items-end">
                 <span className={`text-xs font-bold ${STATUS_STYLES[stats.status].text}`}>
-                  {stats.correct}/{stats.total} · {t(STATUS_STYLES[stats.status].label)}
+                  {stats.correct}/{stats.total} · {t(LEVEL_LABELS[levelOf(key, stats)])}
                 </span>
+                {stats.production?.total > 0 && (
+                  <span className="text-[10px] text-slate-400">
+                    {t('Uso activo: {correct}/{total}', { correct: stats.production.correct, total: stats.production.total })}
+                  </span>
+                )}
                 {result.stored?.[key] && (
                   <span className="text-[10px] text-slate-500">
-                    {result.stored[key].streak > 0 ? `🔥 ${t('{count} sem.', { count: result.stored[key].streak })} · ` : ''}
+                    {result.stored[key].streak > 0 ? `🔥 ${t('{count} seguidas', { count: result.stored[key].streak })} · ` : ''}
                     {t('Próxima:')} {describeInterval(result.stored[key].intervalWeeks)}
                   </span>
                 )}
@@ -272,10 +298,12 @@ function Results({ result, onClose }) {
         <ol className="mt-2 flex flex-col gap-2">
           {result.graded.map(({ question, answer, results }) => {
             const allCorrect = results.every((item) => item.correct);
+            const accentOnly = !allCorrect && typeof answer === 'string' && isOnlyAccentError(answer, question.answer || question.word);
             return (
               <li key={question.id} className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs">
                 <p className="font-bold text-slate-300">
                   {allCorrect ? '✅' : '❌'} {t(QUESTION_TYPE_LABELS[question.type] || question.type)}
+                  {accentOnly && <span className="ml-1 font-normal text-amber-300">· {t('fallo de tildes')}</span>}
                 </p>
                 <p className="mt-1 text-slate-400">{t('Tu respuesta:')} <span className="text-slate-200">{describeAnswer(question, answer)}</span></p>
                 {!allCorrect && (
@@ -326,7 +354,7 @@ export default function EvaluationView({
   function start() {
     const selected = selectEvaluationWords(words, languageData.words, now);
     const canSpeak = typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
-    const questions = buildEvaluationQuestions(selected, { pool: words, canSpeak });
+    const questions = buildEvaluationQuestions(selected, { pool: words, canSpeak, uiLang: getUiLanguage(), previous: languageData.words });
     evaluation.startSession(lang, selected, questions, {
       weekStart: availability.since,
       durationMs: getEvaluationDurationMs(questions.length)
@@ -390,7 +418,7 @@ export default function EvaluationView({
           <section className={`${cardClass} items-center text-center`}>
             <span className="text-3xl">🌿</span>
             <p className="text-sm text-slate-300">
-              {t('Esta semana no toca evaluar ninguna palabra: todas están dominadas y descansando. Añade palabras nuevas o vuelve la próxima semana.')}
+              {t('Esta semana no toca evaluar ninguna palabra: las que acertaste vuelven cuando les toca su repaso espaciado. Añade palabras nuevas o vuelve la próxima semana.')}
             </p>
           </section>
         ) : (
@@ -398,8 +426,8 @@ export default function EvaluationView({
             <h3 className="text-sm font-black text-white">✅ {t('Tu prueba está disponible')}</h3>
             <ul className="flex flex-col gap-1 text-xs text-slate-400">
               <li>⏱ {t('Hasta {count} minutos', { count: estimatedMinutes })} · {t(eligibleCount === 1 ? '{count} palabra' : '{count} palabras', { count: eligibleCount })}</li>
-              <li>{t('Verdadero/falso, opción múltiple, emparejar, listening, speaking, completar frases y más.')}</li>
-              {restingCount > 0 && <li>🌿 {t(restingCount === 1 ? '{count} dominada no toca esta semana.' : '{count} dominadas no tocan esta semana.', { count: restingCount })}</li>}
+              <li>{t('Sin opciones de adivinar: primero escribes o dices cada palabra a partir de su significado, su traducción o una frase; después, en qué frase está bien usada.')}</li>
+              {restingCount > 0 && <li>🌿 {t(restingCount === 1 ? '{count} palabra en verde espera su próximo repaso.' : '{count} palabras en verde esperan su próximo repaso.', { count: restingCount })}</li>}
             </ul>
             <button type="button" onClick={start} className={primaryButton}>{t('Comenzar prueba')}</button>
           </section>

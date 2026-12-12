@@ -180,7 +180,8 @@ export default function StatsView({ progress, vaults = {}, evaluationLanguages =
   }
 
   const vaultSegments = [
-    { id: 'green', label: t('Dominadas'), icon: '🟢', value: stats.statuses.green, color: STATUS_COLORS.good },
+    { id: 'mastered', label: t('Dominadas'), icon: '🟢', value: stats.statuses.mastered, color: STATUS_COLORS.good },
+    { id: 'green', label: t('En consolidación'), icon: '🌱', value: stats.statuses.green, color: STATUS_COLORS.consolidating },
     { id: 'yellow', label: t('Casi'), icon: '🟡', value: stats.statuses.yellow, color: STATUS_COLORS.warning },
     { id: 'red', label: t('Por reforzar'), icon: '🔴', value: stats.statuses.red, color: STATUS_COLORS.critical },
     { id: 'none', label: t('Sin evaluar'), icon: '⚪', value: stats.statuses.none, color: STATUS_COLORS.neutral }

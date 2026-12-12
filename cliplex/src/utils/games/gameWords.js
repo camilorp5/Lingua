@@ -2,7 +2,7 @@
 // Funciones puras, probadas en server/tests/games.test.js.
 import { getCardContent, getWordKey } from '../flashcards.js';
 import { t } from '../../i18n/index.js';
-import { hideWordInText } from './hideWord.js';
+import { hideWordInText, revealsWord } from './hideWord.js';
 
 /** Aleatorio reproducible a partir de un número (para pruebas y partidas repetibles). */
 export function createRandom(seed = Date.now()) {
@@ -59,11 +59,11 @@ export function isSingleWord(word) {
 const STATUS_PRIORITY = { red: 0, yellow: 1, green: 3 };
 
 /**
- * Entradas de juego a partir de la bóveda: { key, word, meaning, example }.
+ * Entradas de juego a partir de la bóveda: { key, word, meaning, example, translation? }.
  * `statuses` (colores de la evaluación) ordena: rojas y amarillas primero, el resto al azar.
  * `filter` deja solo las que sirven para un juego concreto.
  */
-export function pickGameEntries(vaultWords, { count = 8, statuses = {}, random = Math.random, filter = () => true } = {}) {
+export function pickGameEntries(vaultWords, { count = 8, statuses = {}, random = Math.random, filter = () => true, uiLang = '' } = {}) {
   const seen = new Set();
   const entries = [];
   for (const entry of vaultWords || []) {
@@ -76,6 +76,9 @@ export function pickGameEntries(vaultWords, { count = 8, statuses = {}, random =
     const item = { key, word, meaning: content.meaning.trim(), example: content.example.trim() };
     // Cuándo se guardó (para dar prioridad a las palabras nuevas, p. ej. en las historias).
     if (entry.savedAt) item.savedAt = entry.savedAt;
+    // Traducción del diccionario al idioma de la interfaz: último recurso como pista.
+    const translation = uiLang ? entry.dictionaryMeaning?.[uiLang] : '';
+    if (typeof translation === 'string' && translation.trim()) item.translation = translation.trim();
     if (filter(item)) entries.push(item);
   }
   return shuffle(entries, random)
@@ -86,15 +89,66 @@ export function pickGameEntries(vaultWords, { count = 8, statuses = {}, random =
 }
 
 /**
- * Pista de una palabra: su significado (con la palabra tapada) o, si no lo tiene, la frase de
- * ejemplo con hueco. Nunca contiene la palabra.
+ * Pista de una palabra para los juegos (sopa, crucigrama, ahorcado…). Siempre sobre el
+ * SIGNIFICADO o el USO, nunca sobre la forma (número de letras, inicial): una pista tiene que
+ * obligar a recordar qué palabra expresa esa idea. Orden:
+ *   1. significado de la tarjeta · 2. definición de la IA (`entry.clues`) · 3. frase de ejemplo
+ *   con hueco · 4. frase de la IA con hueco · 5. categoría y sinónimos · 6. traducción al idioma
+ *   de la interfaz (si no es un calco de la palabra).
+ * Nunca contiene la palabra. Devuelve '' si no hay ninguna pista útil.
  */
 export function getClue(entry) {
-  const meaning = hideWordInText(entry.meaning, entry.word);
+  if (!entry) return '';
+  const word = entry.word;
+  const clues = entry.clues || null;
+  const meaning = hideWordInText(entry.meaning, word) || hideWordInText(clues?.definition, word);
   if (meaning) return meaning;
-  const blank = blankWordInSentence(entry.example, entry.word);
+  const blank = blankWordInSentence(entry.example, word);
   if (blank) return blank;
-  return t('{count} letras', { count: [...entry.word].length });
+  const sentence = hideWordInText(clues?.sentence, word);
+  if (sentence.includes('___')) return sentence;
+  const category = hideWordInText(clues?.category, word);
+  const synonyms = (Array.isArray(clues?.synonyms) ? clues.synonyms : []).filter((item) => item && !revealsWord(item, word));
+  const described = [
+    category,
+    synonyms.length ? t('Parecido a: {words}', { words: synonyms.join(', ') }) : ''
+  ].filter(Boolean).join(' · ');
+  if (described) return described;
+  const translation = hideWordInText(entry.translation, word);
+  if (translation && !translation.includes('___')) return t('En tu idioma: {text}', { text: translation });
+  return '';
+}
+
+/** ¿La palabra tiene alguna pista de significado o de uso? */
+export function hasClue(entry) {
+  return Boolean(getClue(entry));
+}
+
+const CLUE_FETCH_TIMEOUT_MS = 6000;
+
+/**
+ * Completa las entradas sin significado ni ejemplo útil (p. ej. palabras iniciales cuya tarjeta
+ * aún no se generó) con las pistas de IA del servidor (`fetchClues({ word, lang })`). Si el
+ * servidor no responde a tiempo, la entrada queda como estaba.
+ */
+export async function enrichEntriesWithClues(entries, { lang, fetchClues, timeoutMs = CLUE_FETCH_TIMEOUT_MS } = {}) {
+  if (!fetchClues) return entries;
+  const needsClues = (entry) => !hideWordInText(entry.meaning, entry.word) && !blankWordInSentence(entry.example, entry.word);
+  return Promise.all(entries.map(async (entry) => {
+    if (!needsClues(entry) || entry.clues) return entry;
+    let timer;
+    try {
+      const clues = await Promise.race([
+        fetchClues({ word: entry.word, lang }),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); })
+      ]);
+      return clues ? { ...entry, clues } : entry;
+    } catch {
+      return entry;
+    } finally {
+      clearTimeout(timer);
+    }
+  }));
 }
 
 function escapeRegExp(value) {

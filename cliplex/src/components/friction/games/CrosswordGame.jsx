@@ -11,7 +11,8 @@ import { t } from '../../../i18n/index.js';
 export default function CrosswordGame({ entries, onResult, onBack }) {
   const [seed, setSeed] = useState(() => Date.now());
   const puzzle = useMemo(() => generateCrossword(
-    entries.map((entry) => ({ ...entry, clue: getClue(entry) })),
+    // Sin pista de significado no hay crucigrama posible para esa palabra: se deja fuera.
+    entries.map((entry) => ({ ...entry, clue: getClue(entry) })).filter((entry) => entry.clue),
     { random: createRandom(seed), maxWords: 8 }
   ), [entries, seed]);
   const [answers, setAnswers] = useState({});

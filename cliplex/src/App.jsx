@@ -119,8 +119,9 @@ export default function App() {
   } = useVault(activeProfileId);
   const { requestCard, getCardStatus } = useCardGeneration(setGeneratedCard, activeProfileId);
   const { isVideoBlocked, blockVideo } = useBlockedVideos(activeProfileId);
-  // Evaluación semanal: colores por palabra (verde descansa, amarillo sale menos, rojo más).
-  // Al cerrar una prueba, el feed se rearma con los colores nuevos (verdes fuera, rojas antes).
+  // Evaluación semanal: colores por palabra (rojo sale más; amarillo y verde, menos, pero nunca
+  // desaparecen: verlas en contexto es lo que las mantiene a largo plazo).
+  // Al cerrar una prueba, el feed se rearma con los colores nuevos (rojas antes, verdes al final).
   const resetMixedFeedRef = useRef(null);
   const handleEvaluationFinished = useCallback(() => resetMixedFeedRef.current?.(), []);
   const evaluation = useWeeklyEvaluation(activeProfileId, { onFinished: handleEvaluationFinished });
@@ -132,7 +133,7 @@ export default function App() {
   const vaultLanguage = targetLang;
   const vaultWords = vaults[vaultLanguage] || EMPTY_VAULT;
   const wordStatuses = evaluation.statusesByLanguage[vaultLanguage] || EMPTY_STATUSES;
-  const restingWordKeys = useMemo(() => new Set(
+  const greenWordKeys = useMemo(() => new Set(
     Object.keys(wordStatuses).filter((key) => wordStatuses[key] === 'green')
   ), [wordStatuses]);
   const translations = UI_TRANSLATIONS[uiLang] || UI_TRANSLATIONS.es;
@@ -415,8 +416,6 @@ export default function App() {
     const newWords = vaultWords
       .map((item) => item.word?.trim())
       .filter(Boolean)
-      // Verdes: descansan, sus videos no entran solos en el feed.
-      .filter((word) => wordStatuses[word.toLocaleLowerCase()] !== 'green')
       .filter((word) => {
         const key = `${activeProfileId}:${vaultLanguage}:${word.toLocaleLowerCase()}`;
         if (autoSearchedVaultWords.current.has(key)) return false;
@@ -587,6 +586,7 @@ export default function App() {
               onPlayWordAudio={(word, language) => playWordAudio(word, language || targetLang)}
               onPlaySentenceAudio={(sentence, language, speed) => playClipAudio(sentence, language || targetLang, speed ?? 0.9)}
               wordStatuses={wordStatuses}
+              wordLevels={evaluation.levelsByLanguage[vaultLanguage]}
               onClipWatched={handleClipWatched}
               onGoToVault={() => setActiveTab('vault')}
             />
@@ -610,7 +610,7 @@ export default function App() {
               languageName={LANGUAGES.find((language) => language.code === vaultLanguage)?.name}
               translations={translations}
               getCardStatus={(word) => getCardStatus(word, vaultLanguage)}
-              hiddenWordKeys={restingWordKeys}
+              lessFrequentWordKeys={greenWordKeys}
               onRetryCard={(word) => requestCard(word, vaultLanguage, { retry: true })}
               onSaveCard={(wordEntry, card) => updateWordCard(wordEntry.word, vaultLanguage, card)}
               lang={vaultLanguage}
@@ -631,6 +631,7 @@ export default function App() {
               onRemove={(word) => removeWord(word.word, vaultLanguage)}
               onGoToFeed={() => handleSelectTab('immersion')}
               wordStatuses={wordStatuses}
+              wordLevels={evaluation.levelsByLanguage[vaultLanguage]}
             />
           )}
           {activeTab === 'evaluate' && (

@@ -2,16 +2,17 @@ import { useMemo, useState } from 'react';
 import useAvailableWords from '../../hooks/useAvailableWords.js';
 import { getUiLocale, t, tk } from '../../i18n/index.js';
 
-// Color de la última evaluación semanal.
+// Color de la última evaluación semanal. Un verde solo es «dominada» tras meses de racha.
 const STATUS_BADGES = {
-  green: { label: tk('🟢 Dominada'), title: tk('Descansa: sin videos ni flashcards hasta volver a la prueba'), className: 'bg-emerald-500/15 text-emerald-300' },
+  mastered: { label: tk('🟢 Dominada'), title: tk('La recuerdas y la usas desde hace meses. Sigue repasándose de vez en cuando.'), className: 'bg-emerald-500/15 text-emerald-300' },
+  green: { label: tk('🟢 En consolidación'), title: tk('La acertaste; falta comprobar que la sigues recordando con los meses. Sale algo menos en el feed.'), className: 'bg-emerald-500/10 text-emerald-300' },
   yellow: { label: tk('🟡 Casi'), title: tk('Aparece menos en el feed'), className: 'bg-amber-500/15 text-amber-300' },
   red: { label: tk('🔴 Repasar'), title: tk('Aparece más en el feed'), className: 'bg-rose-500/15 text-rose-300' }
 };
 
 /**
- * Bóveda: las palabras que el usuario quiere aprender. Todas entran solas en el feed (las verdes
- * descansan). Debajo, las palabras disponibles (con videos ya guardados): se eligen y se añaden
+ * Bóveda: las palabras que el usuario quiere aprender. Todas entran solas en el feed (las verdes,
+ * con menos clips). Debajo, las palabras disponibles (con videos ya guardados): se eligen y se añaden
  * a la bóveda con un botón.
  */
 export default function VaultView({
@@ -23,7 +24,8 @@ export default function VaultView({
   onAdd,
   onRemove,
   onGoToFeed,
-  wordStatuses = {}
+  wordStatuses = {},
+  wordLevels = {}
 }) {
   const [newWord, setNewWord] = useState('');
   const [selected, setSelected] = useState([]); // palabras disponibles elegidas
@@ -70,7 +72,7 @@ export default function VaultView({
           <h2 className="text-lg font-black text-white">{translations.vault}</h2>
           <p className="text-xs text-slate-400">
             {t(words.length === 1 ? '{count} palabra · todas salen en tu feed' : '{count} palabras · todas salen en tu feed', { count: words.length })}
-            {restingCount > 0 ? ` (🟢 ${t('{count} descansan', { count: restingCount })})` : ''}
+            {restingCount > 0 ? ` (🟢 ${t('{count} en verde', { count: restingCount })})` : ''}
           </p>
         </div>
         {/* Idioma de la bóveda: el idioma destino elegido en el menú general de la app. */}
@@ -120,7 +122,9 @@ export default function VaultView({
       ) : (
         <div className="flex flex-col gap-3">
           {words.map((word) => {
-            const badge = STATUS_BADGES[wordStatuses[word.word.toLocaleLowerCase()]];
+            const wordKey = word.word.toLocaleLowerCase();
+            const status = wordStatuses[wordKey];
+            const badge = STATUS_BADGES[status === 'green' && wordLevels?.[wordKey] === 'mastered' ? 'mastered' : status];
             return (
               <article key={`${word.word}-${word.savedAt}`} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex justify-between items-center gap-3">
                 <div className="min-w-0 flex-1">

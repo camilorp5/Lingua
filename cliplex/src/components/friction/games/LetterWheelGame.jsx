@@ -139,7 +139,7 @@ export default function LetterWheelGame({ entries, lang, onResult, onBack, onPla
         <GameOver title={t('{score} de {total} palabras', { score: solved, total: rounds.length })} onRestart={restart} onBack={onBack} />
       ) : (
         <section className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
-          <p className="w-full text-sm text-slate-200"><span className="text-[10px] font-black uppercase tracking-wide text-indigo-300">{t('Pista')} · </span>{clue}</p>
+          {clue && <p className="w-full text-sm text-slate-200"><span className="text-[10px] font-black uppercase tracking-wide text-indigo-300">{t('Pista')} · </span>{clue}</p>}
 
           <div className={`flex flex-wrap justify-center gap-1 ${feedback === 'wrong' ? 'animate-[shake_0.4s]' : ''}`}>
             {target.map((_, index) => {

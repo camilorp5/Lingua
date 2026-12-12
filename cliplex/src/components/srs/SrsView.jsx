@@ -4,12 +4,22 @@ import useWordImage from '../../hooks/useWordImage.js';
 import { getCardContent, getWordKey } from '../../utils/flashcards.js';
 import { t } from '../../i18n/index.js';
 
-function pickRandomKey(words, excludeKey) {
+// Las palabras en verde siguen saliendo, pero con menos peso que las demás (repaso de
+// mantenimiento): así no se olvidan con los meses.
+const LESS_FREQUENT_WEIGHT = 0.35;
+
+function pickRandomKey(words, excludeKey, lessFrequentKeys) {
   const candidates = words.length > 1
     ? words.filter((word) => getWordKey(word) !== excludeKey)
     : words;
   if (!candidates.length) return null;
-  return getWordKey(candidates[Math.floor(Math.random() * candidates.length)]);
+  const weights = candidates.map((word) => (lessFrequentKeys?.has(getWordKey(word)) ? LESS_FREQUENT_WEIGHT : 1));
+  let roll = Math.random() * weights.reduce((sum, weight) => sum + weight, 0);
+  for (let index = 0; index < candidates.length; index += 1) {
+    roll -= weights[index];
+    if (roll <= 0) return getWordKey(candidates[index]);
+  }
+  return getWordKey(candidates[candidates.length - 1]);
 }
 
 // Imagen de referencia de la palabra: se ve en las dos caras para ayudar a recordarla.
@@ -88,14 +98,12 @@ function Flashcard({ content, status, flipped, onFlip, onSpeak, onRetry, image }
   );
 }
 
-export default function SrsView({ words, lang, languageName, translations, getCardStatus, onRetryCard, onSaveCard, onSetImage, onSpeak, onGoToVault, hiddenWordKeys }) {
-  // Palabras en verde en la evaluación semanal: descansan (no salen en la práctica).
-  const practiceWords = hiddenWordKeys?.size
-    ? words.filter((word) => !hiddenWordKeys.has(getWordKey(word)))
-    : words;
-  const restingCount = words.length - practiceWords.length;
+export default function SrsView({ words, lang, languageName, translations, getCardStatus, onRetryCard, onSaveCard, onSetImage, onSpeak, onGoToVault, lessFrequentWordKeys }) {
+  // Todas las palabras salen en la práctica; las verdes, con menos frecuencia.
+  const practiceWords = words;
+  const greenCount = lessFrequentWordKeys?.size ? words.filter((word) => lessFrequentWordKeys.has(getWordKey(word))).length : 0;
   const [mode, setMode] = useState('practice');
-  const [practiceKey, setPracticeKey] = useState(() => pickRandomKey(practiceWords, null));
+  const [practiceKey, setPracticeKey] = useState(() => pickRandomKey(practiceWords, null, lessFrequentWordKeys));
   const [flipped, setFlipped] = useState(false);
   const [editingKey, setEditingKey] = useState(null);
 
@@ -111,7 +119,7 @@ export default function SrsView({ words, lang, languageName, translations, getCa
 
   function nextCard() {
     setFlipped(false);
-    setPracticeKey(pickRandomKey(practiceWords, practiceWord ? getWordKey(practiceWord) : null));
+    setPracticeKey(pickRandomKey(practiceWords, practiceWord ? getWordKey(practiceWord) : null, lessFrequentWordKeys));
   }
 
   function editPracticeCard() {
@@ -194,16 +202,7 @@ export default function SrsView({ words, lang, languageName, translations, getCa
               </div>
               <p className="srs-count text-center text-[11px] text-slate-500">
                 {t(practiceWords.length === 1 ? '{count} tarjeta en práctica' : '{count} tarjetas en práctica', { count: practiceWords.length })}
-                {restingCount > 0 ? ` · 🟢 ${t('{count} dominadas descansan', { count: restingCount })}` : ''}
-              </p>
-            </section>
-          )}
-
-          {mode === 'practice' && !practiceContent && restingCount > 0 && (
-            <section className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-emerald-700/60 p-6 text-center">
-              <span className="text-3xl">🌿</span>
-              <p className="text-sm text-slate-300">
-                {t('Todas tus palabras están en verde y descansan. Volverán tras su próxima evaluación.')}
+                {greenCount > 0 ? ` · 🟢 ${t('{count} en verde salen menos', { count: greenCount })}` : ''}
               </p>
             </section>
           )}

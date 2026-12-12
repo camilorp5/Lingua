@@ -61,6 +61,10 @@ export function buildClueLadder(entry, clues = null) {
   add('definition', t('Definición'), hide(clues?.definition) || hide(entry.meaning));
   const sentence = hide(clues?.sentence);
   add('sentence', t('En una frase'), (sentence.includes('___') && sentence) || blankWordInSentence(entry.example, word) || (hide(entry.example).includes('___') ? hide(entry.example) : ''));
+  // Traducción al idioma de la interfaz (si no delata la palabra): antes de las pistas de forma.
+  const translation = hide(entry.translation);
+  if (translation && !translation.includes('___')) add('translation', t('En tu idioma'), translation);
+  // Las pistas de forma (letras) van al final: solo ayudan a rematar una palabra ya recordada.
   const cells = toCells(word.normalize('NFC')).filter((cell) => /[\p{L}\p{N}]/u.test(cell));
   add('letters', t('Letras'), t('{count} letras · empieza por «{first}»', { count: cells.length, first: cells[0]?.toLocaleUpperCase() || '?' }));
   add('pattern', t('Casi la tienes'), letterPattern(word));
