@@ -570,7 +570,11 @@ export default function App() {
               songs={musicLibrary.getSongs(targetLang)}
               currentSong={currentSong}
               vaultWords={vaultWords}
-              onPlaySong={setCurrentSong}
+              history={musicLibrary.getHistory(targetLang)}
+              onPlaySong={(song) => {
+                setCurrentSong(song);
+                if (song) musicLibrary.recordPlay(targetLang, song);
+              }}
               onAddSong={(song) => musicLibrary.addSong(targetLang, song)}
               onRemoveSong={(videoId) => musicLibrary.removeSong(targetLang, videoId)}
               onSelectWord={(selection) => setSelectedWordModal({ ...selection, targetLang })}

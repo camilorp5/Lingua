@@ -13,7 +13,7 @@ import { FLASHCARD_LANGUAGES, getFlashcardContent, isValidFlashcardWord } from '
 import { STORY_LANGUAGES, getStoriesForVaultDetailed } from './services/stories.js';
 import { isGroqConfigured, reviewLearnerSentence } from './services/groqService.js';
 import { getWordClues } from './services/wordClues.js';
-import { FEATURED_QUERIES, MAX_QUERY_LENGTH, musicService } from './services/musicService.js';
+import { MAX_QUERY_LENGTH, MAX_SEEDS, MUSIC_LANGUAGES, musicService } from './services/musicService.js';
 import { TRANSLATION_LANGUAGES, getCachedLineTranslations, getLineTranslations, normalizeTranslationLines } from './services/subtitleTranslation.js';
 import {
   AUDIO_CONTENT_TYPES,
@@ -107,6 +107,8 @@ const rateLimits = {
   bans: createRateLimiter({ name: 'prohibir videos', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_BANS_PER_HOUR', 30) }),
   // Lingua Music: búsquedas de canciones y letras que no están guardadas (gastan cuota de YouTube).
   musicSearches: createRateLimiter({ name: 'búsquedas de música', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_MUSIC_SEARCHES_PER_HOUR', 30) }),
+  // «Para ti»: puede buscar canciones de varios artistas a la vez.
+  musicForYou: createRateLimiter({ name: 'recomendaciones de música', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_MUSIC_FOR_YOU_PER_HOUR', 20) }),
   musicLyrics: createRateLimiter({ name: 'letras de canciones', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_MUSIC_LYRICS_PER_HOUR', 60) }),
   // Canciones que el reproductor no pudo reproducir dentro de la app (se excluyen para todos).
   musicReports: createRateLimiter({ name: 'canciones no reproducibles', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_MUSIC_REPORTS_PER_HOUR', 30) }),
@@ -661,7 +663,7 @@ app.get('/api/word-clues', (req, res) => serveGenerated(req, res, getWordClues, 
 // caché; solo lo nuevo cuenta para los límites (cada búsqueda cuesta 100 unidades de cuota).
 function readMusicLang(req, res) {
   const lang = resolveAppLanguage(req.query.lang ?? '');
-  if (!lang || !(lang in FEATURED_QUERIES)) {
+  if (!lang || !MUSIC_LANGUAGES.includes(lang)) {
     res.status(400).json({ error: 'Idioma no soportado' });
     return null;
   }
@@ -700,6 +702,36 @@ app.get('/api/music/featured', async (req, res) => {
     return res.json({ lang, songs: await musicService.getFeaturedSongs(lang) });
   } catch (err) {
     return sendMusicError(res, err, '/api/music/featured');
+  }
+});
+
+// Artistas que cantan en el idioma (catálogo fijo: no gasta cuota).
+app.get('/api/music/artists', async (req, res) => {
+  const lang = readMusicLang(req, res);
+  if (!lang) return undefined;
+  try {
+    return res.json({ lang, artists: await musicService.getArtists(lang) });
+  } catch (err) {
+    return sendMusicError(res, err, '/api/music/artists');
+  }
+});
+
+// «Para ti»: más del artista y del mismo género que las últimas canciones escuchadas.
+app.get('/api/music/for-you', async (req, res) => {
+  const lang = readMusicLang(req, res);
+  if (!lang) return undefined;
+  const seeds = [...new Set(typeof req.query.seeds === 'string' ? req.query.seeds.split(',') : [])]
+    .filter((id) => VIDEO_ID_PATTERN.test(id))
+    .slice(0, MAX_SEEDS);
+  if (!seeds.length) return res.status(400).json({ error: 'Faltan canciones escuchadas' });
+  try {
+    if (!musicService.hasCachedSongsForYou(lang, seeds)) {
+      const allowance = rateLimits.musicForYou.consume(getClientKey(req));
+      if (!allowance.allowed) return sendRateLimited(res, allowance, rateLimits.musicForYou.name);
+    }
+    return res.json({ lang, sections: await musicService.getSongsForYou(lang, seeds) });
+  } catch (err) {
+    return sendMusicError(res, err, '/api/music/for-you');
   }
 });
 

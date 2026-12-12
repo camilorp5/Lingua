@@ -494,11 +494,17 @@ function getMusicJson(path, params, signal) {
   return musicCache.get(key);
 }
 
+const FEATURED_REASONS = ['trending', 'popular', 'artist'];
+const COUNTRY_CODE_PATTERN = /^[A-Z]{2}$/;
+
 const normalizeSong = (song) => ({
   videoId: song.videoId,
   title: cleanTranscriptText(song.title) || song.videoId,
   artist: cleanTranscriptText(song.artist),
-  thumbnail: song.thumbnail || `https://i.ytimg.com/vi/${song.videoId}/mqdefault.jpg`
+  thumbnail: song.thumbnail || `https://i.ytimg.com/vi/${song.videoId}/mqdefault.jpg`,
+  // Solo en las recomendadas: por qué se recomienda y, la del artista, su país (código ISO).
+  ...(FEATURED_REASONS.includes(song.reason) ? { reason: song.reason } : {}),
+  ...(COUNTRY_CODE_PATTERN.test(song.country || '') ? { country: song.country } : {})
 });
 
 /** Canciones de YouTube por artista o título: [{ videoId, title, artist, thumbnail }]. */
@@ -507,10 +513,47 @@ export async function searchSongs({ query, lang }) {
   return (data.songs || []).filter((song) => song?.videoId).map(normalizeSong);
 }
 
-/** Canción(es) recomendada(s) para empezar en este idioma. */
+/** Las 5 recomendadas para empezar: 2 tendencias, 2 de las más escuchadas y 1 de un artista. */
 export async function fetchFeaturedSongs({ lang }) {
   const data = await getMusicJson('/api/music/featured', { lang });
   return (data.songs || []).filter((song) => song?.videoId).map(normalizeSong);
+}
+
+const MUSIC_GENRES = ['pop', 'rock', 'urban', 'regional', 'singer', 'electronic', 'rnb'];
+
+/** Artistas que cantan en el idioma: [{ name, country, genres, thumbnail }]. */
+export async function fetchMusicArtists({ lang }) {
+  const data = await getMusicJson('/api/music/artists', { lang });
+  return (data.artists || [])
+    .filter((artist) => typeof artist?.name === 'string' && artist.name)
+    .map((artist) => ({
+      name: artist.name,
+      country: COUNTRY_CODE_PATTERN.test(artist.country || '') ? artist.country : null,
+      genres: (artist.genres || []).filter((genre) => MUSIC_GENRES.includes(genre)),
+      thumbnail: typeof artist.thumbnail === 'string' ? artist.thumbnail : null
+    }));
+}
+
+/**
+ * «Para ti» a partir de las últimas canciones escuchadas (videoIds, la más reciente primero):
+ * [{ type: 'artist' | 'genre' | 'discover', artist?, genre?, basedOn?, songs }].
+ */
+export async function fetchSongsForYou({ lang, seeds }) {
+  const ids = seeds.filter(Boolean).slice(0, 3);
+  if (!ids.length) return [];
+  const data = await getMusicJson('/api/music/for-you', { lang, seeds: ids.join(',') });
+  return (data.sections || [])
+    .filter((section) => ['artist', 'genre', 'discover'].includes(section?.type))
+    .map((section) => ({
+      type: section.type,
+      artist: cleanTranscriptText(section.artist || ''),
+      genre: MUSIC_GENRES.includes(section.genre) ? section.genre : null,
+      basedOn: section.basedOn?.videoId
+        ? { videoId: section.basedOn.videoId, title: cleanTranscriptText(section.basedOn.title || ''), artist: cleanTranscriptText(section.basedOn.artist || '') }
+        : null,
+      songs: (section.songs || []).filter((song) => song?.videoId).map(normalizeSong)
+    }))
+    .filter((section) => section.songs.length);
 }
 
 // Canciones que no se pudieron reproducir en esta sesión: desaparecen de las listas al momento.

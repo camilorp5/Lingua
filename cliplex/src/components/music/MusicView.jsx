@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import YouTube from 'react-youtube';
-import { fetchFeaturedSongs, fetchLineTranslations, fetchSongLyrics, isSongUnplayable, reportUnplayableSong, searchSongs } from '../../services/apiClient.js';
+import { fetchFeaturedSongs, fetchLineTranslations, fetchMusicArtists, fetchSongsForYou, fetchSongLyrics, isSongUnplayable, reportUnplayableSong, searchSongs } from '../../services/apiClient.js';
 import { useSubtitleTranslationToggle } from '../../hooks/useSubtitleTranslation.js';
 import { chunkLines, createVaultMatcher, findActiveLyricIndex, findVaultWordsInLyrics } from '../../utils/music.js';
-import { t } from '../../i18n/index.js';
+import { t, tk } from '../../i18n/index.js';
+import { ArtistsSection, ForYouSections, SongCarousel } from './MusicSections.jsx';
+import { countryName } from './musicLabels.js';
 
 // Lingua Music: canciones de YouTube con la letra sincronizada. Aquí manda la canción (no la
 // palabra): se busca por artista o título, se guarda en el repertorio del idioma y, mientras
@@ -56,6 +58,14 @@ function formatTime(seconds) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+// Etiqueta de las recomendadas.
+const REASON_LABELS = { trending: tk('🔥 Tendencia'), popular: tk('⭐ De las más escuchadas') };
+
+function reasonLabel(song) {
+  if (song.reason === 'artist') return t('🌎 Artista de {country}', { country: countryName(song.country) });
+  return REASON_LABELS[song.reason] ? t(REASON_LABELS[song.reason]) : '';
+}
+
 function SongRow({ song, isCurrent, inLibrary, onPlay, onAdd, onRemove }) {
   const unavailable = isSongUnplayable(song.videoId);
   return (
@@ -67,6 +77,7 @@ function SongRow({ song, isCurrent, inLibrary, onPlay, onAdd, onRemove }) {
             {isCurrent ? '🔊 ' : ''}{song.title}
           </span>
           <span className="truncate text-xs text-slate-400">{unavailable ? t('No se puede reproducir en la app') : song.artist}</span>
+          {song.reason && !unavailable && <span className="truncate text-[10px] font-bold text-emerald-300/80">{reasonLabel(song)}</span>}
         </span>
       </button>
       {inLibrary ? (
@@ -94,38 +105,71 @@ function SongRow({ song, isCurrent, inLibrary, onPlay, onAdd, onRemove }) {
   );
 }
 
-function Browse({ lang, languageName, songs, currentSong, onPlay, onAdd, onRemove }) {
+function Browse({ lang, languageName, songs, history, currentSong, onPlay, onAdd, onRemove }) {
   const [query, setQuery] = useState('');
-  const [search, setSearch] = useState({ query: '', status: 'idle', songs: [], error: '' });
+  const [search, setSearch] = useState({ query: '', title: '', status: 'idle', songs: [], error: '' });
   const [featured, setFeatured] = useState({ lang: null, songs: [] });
+  const [artists, setArtists] = useState({ lang: null, list: [] });
+  const [forYou, setForYou] = useState({ key: null, status: 'idle', sections: [] });
+  const scrollRef = useRef(null);
   const libraryIds = new Set(songs.map((song) => song.videoId));
+  const language = languageName || lang;
+  // «Para ti» se basa en las 3 últimas escuchadas.
+  const seeds = history.slice(0, 3).map((song) => song.videoId);
+  const seedsKey = `${lang}:${seeds.join(',')}`;
 
   useEffect(() => {
     let cancelled = false;
     fetchFeaturedSongs({ lang })
       .then((list) => !cancelled && setFeatured({ lang, songs: list }))
       .catch(() => !cancelled && setFeatured({ lang, songs: [] }));
+    fetchMusicArtists({ lang })
+      .then((list) => !cancelled && setArtists({ lang, list }))
+      .catch(() => !cancelled && setArtists({ lang, list: [] }));
     return () => {
       cancelled = true;
     };
   }, [lang]);
 
-  async function submit(event) {
-    event.preventDefault();
-    const text = query.trim();
-    if (text.length < 2) return;
-    setSearch({ query: text, status: 'loading', songs: [], error: '' });
+  useEffect(() => {
+    const ids = seedsKey.split(':')[1].split(',').filter(Boolean);
+    if (!ids.length) return undefined;
+    let cancelled = false;
+    fetchSongsForYou({ lang, seeds: ids })
+      .then((sections) => !cancelled && setForYou({ key: seedsKey, status: 'ready', sections }))
+      .catch(() => !cancelled && setForYou({ key: seedsKey, status: 'error', sections: [] }));
+    return () => {
+      cancelled = true;
+    };
+  }, [lang, seedsKey]);
+
+  async function runSearch(text, title) {
+    setSearch({ query: text, title, status: 'loading', songs: [], error: '' });
     try {
       const results = await searchSongs({ query: text, lang });
-      setSearch({ query: text, status: 'ready', songs: results, error: '' });
+      setSearch({ query: text, title, status: 'ready', songs: results, error: '' });
     } catch (error) {
       setSearch({
         query: text,
+        title,
         status: 'error',
         songs: [],
         error: error.status === 429 ? t('Has buscado muchas canciones seguidas. Espera un poco y vuelve a intentarlo.') : t('No se pudo buscar. Revisa tu conexión e inténtalo otra vez.')
       });
     }
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    const text = query.trim();
+    if (text.length < 2) return;
+    runSearch(text, t('Resultados para «{query}»', { query: text }));
+  }
+
+  function openArtist(artist) {
+    setQuery(artist.name);
+    scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    runSearch(artist.name, t('Canciones de {artist}', { artist: artist.name }));
   }
 
   const row = (song, { removable = false } = {}) => (
@@ -139,15 +183,20 @@ function Browse({ lang, languageName, songs, currentSong, onPlay, onAdd, onRemov
       onRemove={removable ? onRemove : null}
     />
   );
+  const carouselProps = { libraryIds, currentSong, onPlay, onAdd };
   const featuredSongs = featured.lang === lang
-    ? featured.songs.filter((song) => !libraryIds.has(song.videoId) && !isSongUnplayable(song.videoId))
+    ? featured.songs.filter((song) => !isSongUnplayable(song.videoId))
     : [];
+  // Mientras llegan las nuevas, siguen las anteriores del mismo idioma.
+  const sameLanguage = Boolean(forYou.key?.startsWith(`${lang}:`));
+  const forYouSections = sameLanguage ? forYou.sections : [];
+  const forYouStatus = forYou.key === seedsKey ? forYou.status : (forYouSections.length ? 'ready' : 'loading');
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
+    <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overflow-x-hidden p-4">
       <header>
         <h2 className="text-lg font-black text-white">🎵 Lingua Music</h2>
-        <p className="text-xs text-slate-400">{t('Aprende {language} con canciones: la letra avanza mientras suena.', { language: languageName || lang })}</p>
+        <p className="text-xs text-slate-400">{t('Aprende {language} con canciones: la letra avanza mientras suena.', { language })}</p>
       </header>
 
       <form onSubmit={submit} role="search" className="flex gap-2">
@@ -171,7 +220,17 @@ function Browse({ lang, languageName, songs, currentSong, onPlay, onAdd, onRemov
 
       {search.status !== 'idle' && (
         <section className="flex flex-col gap-1">
-          <h3 className="text-sm font-black text-white">{t('Resultados para «{query}»', { query: search.query })}</h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="truncate text-sm font-black text-white">{search.title}</h3>
+            <button
+              type="button"
+              onClick={() => setSearch({ query: '', title: '', status: 'idle', songs: [], error: '' })}
+              aria-label={t('Cerrar resultados')}
+              className="shrink-0 rounded-full px-2 py-0.5 text-xs font-bold text-slate-500 hover:bg-slate-800 hover:text-white"
+            >
+              ✕
+            </button>
+          </div>
           {search.status === 'loading' && <p className="py-3 text-xs text-slate-400">{t('Buscando canciones…')}</p>}
           {search.status === 'error' && <p role="alert" className="py-3 text-xs text-rose-300">{search.error}</p>}
           {search.status === 'ready' && !search.songs.length && <p className="py-3 text-xs text-slate-400">{t('No encontramos canciones. Prueba con otro nombre.')}</p>}
@@ -179,22 +238,28 @@ function Browse({ lang, languageName, songs, currentSong, onPlay, onAdd, onRemov
         </section>
       )}
 
+      <SongCarousel title={t('Escuchadas recientemente')} songs={history.slice(0, 12)} {...carouselProps} />
+
+      <ForYouSections status={forYouStatus} sections={forYouSections} languageName={language} hasHistory={seeds.length > 0} {...carouselProps} />
+
+      {featuredSongs.length > 0 && (
+        <section className="flex flex-col gap-1">
+          <h3 className="text-sm font-black text-white">{t('Recomendadas para empezar')}</h3>
+          <ul className="flex flex-col">{featuredSongs.map((song) => row(song))}</ul>
+        </section>
+      )}
+
+      <ArtistsSection artists={artists.lang === lang ? artists.list : []} languageName={language} onOpenArtist={openArtist} />
+
       <section className="flex flex-col gap-1">
-        <h3 className="text-sm font-black text-white">{t('Tu repertorio')} · {languageName || lang}</h3>
+        <h3 className="text-sm font-black text-white">{t('Tu repertorio')} · {language}</h3>
         {songs.length
           ? <ul className="flex flex-col">{songs.map((song) => row(song, { removable: true }))}</ul>
           : <p className="py-2 text-xs text-slate-400">{t('Aún no tienes canciones. Búscalas y pulsa ＋ para añadirlas.')}</p>}
       </section>
 
-      {featuredSongs.length > 0 && (
-        <section className="flex flex-col gap-1">
-          <h3 className="text-sm font-black text-white">{t('Recomendada para empezar')}</h3>
-          <ul className="flex flex-col">{featuredSongs.map((song) => row(song))}</ul>
-        </section>
-      )}
-
       <p className="text-[11px] text-slate-500">
-        {t('Solo salen canciones que se pueden reproducir aquí. La letra se busca en los subtítulos de YouTube en {language}, luego en LRCLIB y en lyrics.ovh.', { language: languageName || lang })}
+        {t('Solo salen canciones que se pueden reproducir aquí. La letra se busca en los subtítulos de YouTube en {language}, luego en LRCLIB y en lyrics.ovh.', { language })}
       </p>
     </div>
   );
@@ -548,6 +613,7 @@ export default function MusicView({
   languageName,
   uiLang,
   songs,
+  history,
   currentSong,
   vaultWords,
   onPlaySong,
@@ -572,6 +638,7 @@ export default function MusicView({
           lang={lang}
           languageName={languageName}
           songs={songs}
+          history={history}
           currentSong={currentSong}
           onPlay={play}
           onAdd={onAddSong}
