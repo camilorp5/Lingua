@@ -9,6 +9,8 @@ import ReelsFeed from './components/reels/ReelsFeed.jsx';
 import SrsView from './components/srs/SrsView.jsx';
 import VaultView from './components/vault/VaultView.jsx';
 import EvaluationView from './components/evaluation/EvaluationView.jsx';
+import MusicView from './components/music/MusicView.jsx';
+import useMusicLibrary from './hooks/useMusicLibrary.js';
 import { UI_TRANSLATIONS } from './config/translations.js';
 import { LANGUAGES } from './config/languages.js';
 import useBlockedVideos from './hooks/useBlockedVideos.js';
@@ -88,12 +90,17 @@ export default function App() {
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [isPlaying, setIsPlaying] = useState(false);
   const [hideTranslation, setHideTranslation] = useState(lastSession.hideTranslation);
+  // Lingua Videos (feed de clips) o Lingua Music (canciones): solo cambia la pestaña de inmersión.
+  const [appMode, setAppMode] = useState(lastSession.appMode);
+  // Canción que suena en Lingua Music (se recuerda al cambiar de pestaña; se quita al cambiar de idioma).
+  const [currentSong, setCurrentSong] = useState(null);
   const [selectedWordModal, setSelectedWordModal] = useState(null);
   const [importUrl, setImportUrl] = useState('');
   const [importedLesson, setImportedLesson] = useState(null);
   const [importError, setImportError] = useState('');
   const [isProcessingImport, setIsProcessingImport] = useState(false);
-  useLastSession({ targetLang, uiLang, hideTranslation });
+  useLastSession({ targetLang, uiLang, hideTranslation, appMode });
+  const musicLibrary = useMusicLibrary(activeProfileId);
   const availableLanguages = LANGUAGES.filter(
     (language) => profileSettings.learningLanguages.includes(language.code)
   );
@@ -507,6 +514,7 @@ export default function App() {
     if (patch.learningLanguages && !patch.learningLanguages.includes(targetLang)) {
       resetDeck();
       resetMixedFeed();
+      setCurrentSong(null);
       setTargetLang(patch.learningLanguages[0]);
     }
   }
@@ -535,7 +543,13 @@ export default function App() {
           onTargetLanguageChange={(language) => {
             resetDeck();
             resetMixedFeed();
+            setCurrentSong(null);
             setTargetLang(language);
+          }}
+          appMode={appMode}
+          onAppModeChange={(mode) => {
+            setAppMode(mode);
+            setActiveTab('immersion');
           }}
           onUiLanguageChange={setUiLang}
           progress={progress}
@@ -548,12 +562,26 @@ export default function App() {
               <button type="button" onClick={() => setDismissedNotice(notice)} aria-label={t('Cerrar aviso')} className="shrink-0 px-1 font-bold text-rose-300">✕</button>
             </div>
           )}
-          {activeTab === 'immersion' && feedLoadProgress && feedLoadProgress.total > 1 && (
+          {activeTab === 'immersion' && appMode === 'music' && (
+            <MusicView
+              lang={targetLang}
+              languageName={LANGUAGES.find((language) => language.code === targetLang)?.name}
+              uiLang={uiLang}
+              songs={musicLibrary.getSongs(targetLang)}
+              currentSong={currentSong}
+              vaultWords={vaultWords}
+              onPlaySong={setCurrentSong}
+              onAddSong={(song) => musicLibrary.addSong(targetLang, song)}
+              onRemoveSong={(videoId) => musicLibrary.removeSong(targetLang, videoId)}
+              onSelectWord={(selection) => setSelectedWordModal({ ...selection, targetLang })}
+            />
+          )}
+          {activeTab === 'immersion' && appMode === 'videos' && feedLoadProgress && feedLoadProgress.total > 1 && (
             <p className="pointer-events-none absolute bottom-2 left-1/2 z-40 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[10px] font-bold text-slate-300 backdrop-blur">
               {t('Cargando palabras {loaded}/{total}…', { loaded: feedLoadProgress.loaded, total: feedLoadProgress.total })}
             </p>
           )}
-          {activeTab === 'immersion' && (
+          {activeTab === 'immersion' && appMode === 'videos' && (
             <ReelsFeed
               word={currentWord ? { ...currentWord, clips: currentWordClips } : currentWord}
               clip={currentClip}

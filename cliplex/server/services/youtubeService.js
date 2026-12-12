@@ -59,7 +59,7 @@ function resolveYtDlpPath() {
   return localBinary || 'yt-dlp';
 }
 
-async function fetchYouTubeJson(endpoint, params, apiKey) {
+export async function fetchYouTubeJson(endpoint, params, apiKey) {
   // Tope diario global (ver security/youtubeQuota.js): lanza 429 antes de gastar la cuota.
   reserveYouTubeQuota(endpoint);
   const searchParams = new URLSearchParams({ ...params, key: apiKey });

@@ -8,6 +8,9 @@ export default function Header({
   onTargetLanguageChange,
   onUiLanguageChange,
   title,
+  // Lingua Videos o Lingua Music (solo cambia la pestaña de inmersión).
+  appMode = 'videos',
+  onAppModeChange,
   // Meta diaria y racha (useDailyProgress).
   progress,
   onOpenProgress
@@ -19,6 +22,27 @@ export default function Header({
         <span className="text-[clamp(1.05rem,3cqh,1.25rem)] font-black bg-gradient-to-r from-amber-400 via-pink-500 to-indigo-400 bg-clip-text text-transparent">
           {title}
         </span>
+        {onAppModeChange && (
+          <div role="radiogroup" aria-label={t('Modo de Lingua')} className="flex rounded-lg border border-slate-700 bg-slate-800 p-0.5">
+            {[['videos', '🎬', 'Videos'], ['music', '🎵', 'Music']].map(([mode, icon, label]) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={appMode === mode}
+                onClick={() => onAppModeChange(mode)}
+                title={`Lingua ${label}`}
+                className={`rounded-md px-1.5 py-0.5 text-[10px] font-black transition-colors ${
+                  appMode === mode
+                    ? (mode === 'music' ? 'bg-emerald-500 text-slate-950' : 'bg-amber-400 text-slate-950')
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span aria-hidden="true">{icon}</span><span className="ml-0.5 max-[360px]:sr-only">{label}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       <div className="flex min-w-0 items-center gap-2">
         {progress && (

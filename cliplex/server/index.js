@@ -13,6 +13,7 @@ import { FLASHCARD_LANGUAGES, getFlashcardContent, isValidFlashcardWord } from '
 import { STORY_LANGUAGES, getStoriesForVaultDetailed } from './services/stories.js';
 import { isGroqConfigured, reviewLearnerSentence } from './services/groqService.js';
 import { getWordClues } from './services/wordClues.js';
+import { FEATURED_QUERIES, MAX_QUERY_LENGTH, musicService } from './services/musicService.js';
 import { TRANSLATION_LANGUAGES, getCachedLineTranslations, getLineTranslations, normalizeTranslationLines } from './services/subtitleTranslation.js';
 import {
   AUDIO_CONTENT_TYPES,
@@ -104,6 +105,9 @@ const rateLimits = {
   translations: createRateLimiter({ name: 'traducciones', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_TRANSLATIONS_PER_HOUR', 300) }),
   // Videos NUEVOS prohibidos para todos (eliminar video + sincronización del navegador).
   bans: createRateLimiter({ name: 'prohibir videos', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_BANS_PER_HOUR', 30) }),
+  // Lingua Music: búsquedas de canciones y letras que no están guardadas (gastan cuota de YouTube).
+  musicSearches: createRateLimiter({ name: 'búsquedas de música', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_MUSIC_SEARCHES_PER_HOUR', 30) }),
+  musicLyrics: createRateLimiter({ name: 'letras de canciones', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_MUSIC_LYRICS_PER_HOUR', 60) }),
   // Reportes de subtítulos.
   reports: createRateLimiter({ name: 'reportes', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_REPORTS_PER_HOUR', 30) })
 };
@@ -649,6 +653,69 @@ async function serveGenerated(req, res, getContent, label) {
 }
 
 app.get('/api/word-clues', (req, res) => serveGenerated(req, res, getWordClues, '/api/word-clues'));
+
+// --- Lingua Music --------------------------------------------------------------
+// Canciones de YouTube (categoría Música) y su letra sincronizada. Lo ya buscado se sirve de la
+// caché; solo lo nuevo cuenta para los límites (cada búsqueda cuesta 100 unidades de cuota).
+function readMusicLang(req, res) {
+  const lang = resolveAppLanguage(req.query.lang ?? '');
+  if (!lang || !(lang in FEATURED_QUERIES)) {
+    res.status(400).json({ error: 'Idioma no soportado' });
+    return null;
+  }
+  return lang;
+}
+
+function sendMusicError(res, err, label) {
+  const status = [429, 503, 504].includes(err?.status) ? err.status : 502;
+  console.error(`[Server] Error en ${label}:`, err?.message || err);
+  if (err?.retryAfterMs) res.set('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
+  return res.status(status).json({ error: status === 429 ? 'YouTube está ocupado. Inténtalo en unos minutos.' : 'No se pudo completar la búsqueda de música.' });
+}
+
+app.get('/api/music/search', async (req, res) => {
+  const lang = readMusicLang(req, res);
+  if (!lang) return undefined;
+  const query = typeof req.query.q === 'string' ? req.query.q.replace(/\s+/g, ' ').trim() : '';
+  if (query.length < 2 || query.length > MAX_QUERY_LENGTH) {
+    return res.status(400).json({ error: `Escribe entre 2 y ${MAX_QUERY_LENGTH} caracteres.` });
+  }
+  try {
+    const cached = await musicService.getCachedSearch(query, lang);
+    if (cached) return res.json({ lang, query, songs: cached });
+    const allowance = rateLimits.musicSearches.consume(getClientKey(req));
+    if (!allowance.allowed) return sendRateLimited(res, allowance, rateLimits.musicSearches.name);
+    return res.json({ lang, query, songs: await musicService.searchSongs(query, lang) });
+  } catch (err) {
+    return sendMusicError(res, err, '/api/music/search');
+  }
+});
+
+app.get('/api/music/featured', async (req, res) => {
+  const lang = readMusicLang(req, res);
+  if (!lang) return undefined;
+  try {
+    return res.json({ lang, songs: await musicService.getFeaturedSongs(lang) });
+  } catch (err) {
+    return sendMusicError(res, err, '/api/music/featured');
+  }
+});
+
+app.get('/api/music/lyrics', async (req, res) => {
+  const lang = readMusicLang(req, res);
+  if (!lang) return undefined;
+  const videoId = typeof req.query.videoId === 'string' ? req.query.videoId : '';
+  if (!VIDEO_ID_PATTERN.test(videoId)) return res.status(400).json({ error: 'Video inválido' });
+  try {
+    const cached = await musicService.getCachedLyrics(videoId, lang);
+    if (cached) return res.json({ videoId, ...cached });
+    const allowance = rateLimits.musicLyrics.consume(getClientKey(req));
+    if (!allowance.allowed) return sendRateLimited(res, allowance, rateLimits.musicLyrics.name);
+    return res.json({ videoId, ...(await musicService.getSongLyrics(videoId, lang)) });
+  } catch (err) {
+    return sendMusicError(res, err, '/api/music/lyrics');
+  }
+});
 
 // Revisión de una frase del alumno con una palabra (juego "Tu frase").
 const MAX_REVIEW_SENTENCE_LENGTH = 300;

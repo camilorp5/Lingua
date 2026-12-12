@@ -480,3 +480,41 @@ export async function importVideo({ url, targetLang, uiLang }) {
   }
   return data;
 }
+// --- Lingua Music -------------------------------------------------------------
+// Las respuestas se guardan durante la sesión (las peticiones iguales comparten una llamada).
+const musicCache = new Map();
+
+function getMusicJson(path, params, signal) {
+  const key = `${path}?${new URLSearchParams(params)}`;
+  if (!musicCache.has(key)) {
+    const task = getJson(path, params, signal);
+    task.catch(() => musicCache.delete(key));
+    musicCache.set(key, task);
+  }
+  return musicCache.get(key);
+}
+
+const normalizeSong = (song) => ({
+  videoId: song.videoId,
+  title: cleanTranscriptText(song.title) || song.videoId,
+  artist: cleanTranscriptText(song.artist),
+  thumbnail: song.thumbnail || `https://i.ytimg.com/vi/${song.videoId}/mqdefault.jpg`
+});
+
+/** Canciones de YouTube por artista o título: [{ videoId, title, artist, thumbnail }]. */
+export async function searchSongs({ query, lang }) {
+  const data = await getMusicJson('/api/music/search', { q: query.trim(), lang });
+  return (data.songs || []).filter((song) => song?.videoId).map(normalizeSong);
+}
+
+/** Canción(es) recomendada(s) para empezar en este idioma. */
+export async function fetchFeaturedSongs({ lang }) {
+  const data = await getMusicJson('/api/music/featured', { lang });
+  return (data.songs || []).filter((song) => song?.videoId).map(normalizeSong);
+}
+
+/** Letra sincronizada: [{ text, startSec, endSec }] (vacía si la canción no tiene subtítulos). */
+export async function fetchSongLyrics({ videoId, lang }) {
+  const data = await getMusicJson('/api/music/lyrics', { videoId, lang });
+  return normalizeClip({ lines: data.lines || [] }).lines;
+}
