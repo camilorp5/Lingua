@@ -1,5 +1,5 @@
-// Lingua Music: búsqueda de canciones en YouTube (categoría Música) y su letra sincronizada
-// (los subtítulos del video en el idioma que se aprende, con el mismo sistema que los clips).
+// Lingua Music: búsqueda de canciones en YouTube (categoría Música), solo las que se pueden
+// reproducir dentro de la app, y su letra: subtítulos de YouTube → LRCLIB → lyrics.ovh.
 //
 // Cuota: cada búsqueda de YouTube cuesta 100 unidades, así que todo se guarda: en memoria y en
 // Qdrant (si está configurado), compartido por todos los usuarios. Una canción ya buscada o una
@@ -8,11 +8,15 @@ import { cleanTranscriptText } from '../../shared/transcriptText.js';
 import { getSearchRegionCode } from './languagePolicy.js';
 import { createPayloadStore } from './payloadStore.js';
 import { fetchVideoTranscript, fetchYouTubeJson } from './youtubeService.js';
+import { LyricsSourceUnavailable, fetchLrclibLyrics, fetchLyricsOvh, parseIsoDuration } from './lyricsSources.js';
 
 const SEARCH_ENDPOINT = 'https://www.googleapis.com/youtube/v3/search';
+const VIDEOS_ENDPOINT = 'https://www.googleapis.com/youtube/v3/videos';
 // Categoría «Música» de YouTube.
 const MUSIC_CATEGORY_ID = '10';
 const MAX_RESULTS = 15;
+// Se piden más resultados de los que se muestran: algunos se descartan por no poder reproducirse.
+const SEARCH_CANDIDATES = 25;
 export const MAX_QUERY_LENGTH = 100;
 const MEMORY_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_MEMORY_ENTRIES = 500;
@@ -31,21 +35,24 @@ export const FEATURED_QUERIES = {
   ko: 'IU Palette'
 };
 
-const memory = new Map();
-
-function readMemory(key) {
-  const entry = memory.get(key);
-  if (!entry) return undefined;
-  if (Date.now() - entry.savedAt > MEMORY_TTL_MS) {
-    memory.delete(key);
-    return undefined;
-  }
-  return entry.value;
-}
-
-function writeMemory(key, value) {
-  if (memory.size >= MAX_MEMORY_ENTRIES) memory.delete(memory.keys().next().value);
-  memory.set(key, { value, savedAt: Date.now() });
+/** Caché en memoria con caducidad y tamaño máximo (una por servicio). */
+function createMemoryCache() {
+  const entries = new Map();
+  return {
+    read(key) {
+      const entry = entries.get(key);
+      if (!entry) return undefined;
+      if (Date.now() - entry.savedAt > MEMORY_TTL_MS) {
+        entries.delete(key);
+        return undefined;
+      }
+      return entry.value;
+    },
+    write(key, value) {
+      if (entries.size >= MAX_MEMORY_ENTRIES) entries.delete(entries.keys().next().value);
+      entries.set(key, { value, savedAt: Date.now() });
+    }
+  };
 }
 
 /** Clave de búsqueda: minúsculas, sin tildes ni espacios repetidos. */
@@ -138,53 +145,142 @@ async function safeWrite(store, key, value) {
   }
 }
 
+/**
+ * ¿Se puede reproducir el video dentro de la app? Público, con la inserción permitida, sin
+ * restricción de edad (no se reproduce insertado) y disponible en la región del idioma.
+ * `video`: recurso de videos.list (status, contentDetails).
+ */
+export function isPlayableVideo(video, regionCode) {
+  const status = video?.status || {};
+  const details = video?.contentDetails || {};
+  if (status.embeddable !== true || status.privacyStatus !== 'public') return false;
+  if (status.uploadStatus && status.uploadStatus !== 'processed') return false;
+  if (details.contentRating?.ytRating === 'ytAgeRestricted') return false;
+  const restriction = details.regionRestriction;
+  if (regionCode && restriction) {
+    if (Array.isArray(restriction.blocked) && restriction.blocked.includes(regionCode)) return false;
+    if (Array.isArray(restriction.allowed) && !restriction.allowed.includes(regionCode)) return false;
+  }
+  return true;
+}
+
+// Versión de las claves de caché: las letras guardadas antes de añadir LRCLIB y lyrics.ovh
+// (muchas «sin letra») se vuelven a buscar con todas las fuentes.
+const CACHE_VERSION = 'v2';
+const UNPLAYABLE_KEY = 'ids';
+const MAX_UNPLAYABLE = 5000;
+
 export function createMusicService({
   searchStore = createPayloadStore('music-search'),
   lyricsStore = createPayloadStore('music-lyrics'),
+  unplayableStore = createPayloadStore('music-unplayable'),
   fetchJson = fetchYouTubeJson,
-  fetchTranscript = fetchVideoTranscript
+  fetchTranscript = fetchVideoTranscript,
+  lyricSources = [
+    { name: 'lrclib', fetch: fetchLrclibLyrics },
+    { name: 'lyrics.ovh', fetch: fetchLyricsOvh }
+  ]
 } = {}) {
-  /** ¿La búsqueda ya está guardada? (para no contarla en el límite de búsquedas nuevas). */
-  async function getCachedSearch(query, lang) {
-    const key = `${lang}:${normalizeMusicQuery(query)}`;
-    const cached = readMemory(`search:${key}`);
-    if (cached) return cached;
-    const stored = await safeRead(searchStore, key);
-    if (Array.isArray(stored)) {
-      writeMemory(`search:${key}`, stored);
-      return stored;
+  let unplayable = null;
+  const memory = createMemoryCache();
+  const readMemory = memory.read;
+  const writeMemory = memory.write;
+
+  // Videos que fallaron al reproducirse en la app (los reporta el cliente): nunca se ofrecen.
+  async function getUnplayable() {
+    if (!unplayable) {
+      const stored = await safeRead(unplayableStore, UNPLAYABLE_KEY);
+      unplayable = new Set(Array.isArray(stored) ? stored : []);
     }
-    return null;
+    return unplayable;
   }
 
-  /** Canciones de YouTube para una búsqueda por artista o título, en el idioma que se aprende. */
+  async function markUnplayable(videoId) {
+    const ids = await getUnplayable();
+    if (ids.has(videoId)) return;
+    ids.add(videoId);
+    await safeWrite(unplayableStore, UNPLAYABLE_KEY, [...ids].slice(-MAX_UNPLAYABLE));
+  }
+
+  const withoutUnplayable = async (songs) => {
+    const ids = await getUnplayable();
+    return songs.filter((song) => !ids.has(song.videoId));
+  };
+
+  function requireApiKey() {
+    const apiKey = process.env.YOUTUBE_API_KEY;
+    if (!apiKey) throw Object.assign(new Error('Falta YOUTUBE_API_KEY en cliplex/.env.'), { status: 503 });
+    return apiKey;
+  }
+
+  /** Detalles de los videos (1 unidad de cuota por cada 50): estado, duración y título. */
+  async function fetchVideos(ids, apiKey) {
+    const videos = new Map();
+    for (let index = 0; index < ids.length; index += 50) {
+      const data = await fetchJson(VIDEOS_ENDPOINT, {
+        part: 'snippet,status,contentDetails',
+        id: ids.slice(index, index + 50).join(','),
+        fields: 'items(id,snippet(title,channelTitle),status(embeddable,privacyStatus,uploadStatus),contentDetails(duration,regionRestriction,contentRating/ytRating))'
+      }, apiKey);
+      (data?.items || []).forEach((video) => videos.set(video.id, video));
+    }
+    return videos;
+  }
+
+  /** ¿La búsqueda ya está guardada? (para no contarla en el límite de búsquedas nuevas). */
+  async function getCachedSearch(query, lang) {
+    const key = `${CACHE_VERSION}:${lang}:${normalizeMusicQuery(query)}`;
+    let songs = readMemory(`search:${key}`);
+    if (!songs) {
+      const stored = await safeRead(searchStore, key);
+      if (!Array.isArray(stored)) return null;
+      songs = stored;
+      writeMemory(`search:${key}`, songs);
+    }
+    return withoutUnplayable(songs);
+  }
+
+  /**
+   * Canciones de YouTube para una búsqueda por artista o título, en el idioma que se aprende.
+   * Solo las que se pueden reproducir dentro de la app (ver isPlayableVideo).
+   */
   async function searchSongs(query, lang) {
     const normalized = normalizeMusicQuery(query);
     if (!normalized) return [];
     const cached = await getCachedSearch(query, lang);
     if (cached) return cached;
 
-    const apiKey = process.env.YOUTUBE_API_KEY;
-    if (!apiKey) throw Object.assign(new Error('Falta YOUTUBE_API_KEY en cliplex/.env.'), { status: 503 });
+    const apiKey = requireApiKey();
     const regionCode = getSearchRegionCode(lang);
     const data = await fetchJson(SEARCH_ENDPOINT, {
       part: 'snippet',
       type: 'video',
       videoCategoryId: MUSIC_CATEGORY_ID,
       videoEmbeddable: 'true',
+      videoSyndicated: 'true',
       relevanceLanguage: lang,
       ...(regionCode ? { regionCode } : {}),
-      maxResults: String(MAX_RESULTS),
+      maxResults: String(SEARCH_CANDIDATES),
       q: String(query).trim().slice(0, MAX_QUERY_LENGTH)
     }, apiKey);
     const seen = new Set();
-    const songs = (Array.isArray(data?.items) ? data.items : [])
+    const candidates = (Array.isArray(data?.items) ? data.items : [])
       .map(toSong)
       .filter((song) => song && !seen.has(song.videoId) && seen.add(song.videoId));
-    const key = `${lang}:${normalized}`;
+    // La búsqueda filtra por «insertable», pero no siempre acierta: se comprueba cada video.
+    const videos = candidates.length ? await fetchVideos(candidates.map((song) => song.videoId), apiKey) : new Map();
+    const songs = candidates
+      .filter((song) => isPlayableVideo(videos.get(song.videoId), regionCode))
+      .map((song) => {
+        const durationSec = parseIsoDuration(videos.get(song.videoId)?.contentDetails?.duration);
+        return durationSec ? { ...song, durationSec } : song;
+      })
+      .slice(0, MAX_RESULTS);
+    console.info(`[Music] "${query}" (${lang}): ${songs.length} reproducibles de ${candidates.length} resultados.`);
+    const key = `${CACHE_VERSION}:${lang}:${normalized}`;
     writeMemory(`search:${key}`, songs);
     await safeWrite(searchStore, key, songs);
-    return songs;
+    return withoutUnplayable(songs);
   }
 
   /** Canciones recomendadas del idioma (la búsqueda fija de FEATURED_QUERIES). */
@@ -196,7 +292,7 @@ export function createMusicService({
 
   /** ¿La letra ya está guardada? */
   async function getCachedLyrics(videoId, lang) {
-    const key = `${lang}:${videoId}`;
+    const key = `${CACHE_VERSION}:${lang}:${videoId}`;
     const cached = readMemory(`lyrics:${key}`);
     if (cached) return cached;
     const stored = await safeRead(lyricsStore, key);
@@ -207,30 +303,77 @@ export function createMusicService({
     return null;
   }
 
+  /** Título, artista y duración del video (para buscar la letra fuera de YouTube). */
+  async function getSongInfo(videoId) {
+    const video = (await fetchVideos([videoId], requireApiKey())).get(videoId);
+    if (!video) return null;
+    const { title, artist } = parseSongTitle(video.snippet?.title || '', video.snippet?.channelTitle || '');
+    return { title, artist, durationSec: parseIsoDuration(video.contentDetails?.duration) };
+  }
+
   /**
-   * Letra sincronizada: { lines, language } o { lines: [] } si el video no tiene subtítulos en el
-   * idioma (la canción se puede escuchar igual). El «sin letra» también se guarda.
+   * Letra de una canción: { lines, synced, source, language }. Orden de las fuentes:
+   *   1. subtítulos de YouTube en el idioma (sincronizados) · 2. LRCLIB (sincronizada o no)
+   *   · 3. lyrics.ovh (sin sincronizar).
+   * `synced: false`: líneas sin tiempos (se muestran como letra fija). Sin ninguna fuente,
+   * { lines: [] }. El resultado (también «sin letra») se guarda; los fallos de red no.
    */
   async function getSongLyrics(videoId, lang) {
     const cached = await getCachedLyrics(videoId, lang);
     if (cached) return cached;
-    let result;
+    let transient = null;
+    let result = null;
+
+    // 1) Subtítulos de YouTube.
     try {
       const { transcript, language } = await fetchTranscript(videoId, lang);
-      result = { lines: toLyricLines(transcript), language: language || lang };
+      const lines = toLyricLines(transcript);
+      if (lines.length) result = { lines, synced: true, source: 'youtube', language: language || lang };
     } catch (error) {
-      // 429: YouTube está limitando; no se guarda para poder reintentar luego.
-      if (error?.status === 429) throw error;
-      console.info(`[Music] ${videoId}: sin letra en ${lang} (${error.message}).`);
-      result = { lines: [], language: lang };
+      if (error?.status === 429) transient = error;
+      console.info(`[Music] ${videoId}: sin subtítulos de YouTube en ${lang} (${error.message}).`);
     }
-    const key = `${lang}:${videoId}`;
+
+    // 2 y 3) LRCLIB y lyrics.ovh, con el título y el artista del video.
+    if (!result && lyricSources.length) {
+      let info = null;
+      try {
+        info = await getSongInfo(videoId);
+      } catch (error) {
+        transient = transient || error;
+        console.warn(`[Music] ${videoId}: no se pudo leer el título del video (${error.message}).`);
+      }
+      // Primero la mejor letra sincronizada de cualquier fuente; si no hay, la primera sin tiempos.
+      let plain = null;
+      for (const source of info ? lyricSources : []) {
+        try {
+          const found = await source.fetch(info);
+          if (found?.synced) {
+            result = { ...found, source: source.name, language: lang };
+            break;
+          }
+          if (found && !plain) plain = { ...found, source: source.name, language: lang };
+        } catch (error) {
+          if (error instanceof LyricsSourceUnavailable) transient = transient || error;
+          console.info(`[Music] ${videoId}: ${source.name} no respondió (${error.message}).`);
+        }
+      }
+      result = result || plain;
+      if (result) console.info(`[Music] ${videoId}: letra de ${result.source} (${result.synced ? 'sincronizada' : 'sin sincronizar'}, ${result.lines.length} líneas) para "${info.artist} - ${info.title}".`);
+    }
+
+    if (!result) {
+      // Sin letra por un fallo pasajero: no se guarda, para reintentar más tarde.
+      if (transient) throw Object.assign(transient, { status: transient.status || 503 });
+      result = { lines: [], synced: false, source: null, language: lang };
+    }
+    const key = `${CACHE_VERSION}:${lang}:${videoId}`;
     writeMemory(`lyrics:${key}`, result);
     await safeWrite(lyricsStore, key, result);
     return result;
   }
 
-  return { searchSongs, getCachedSearch, getFeaturedSongs, getSongLyrics, getCachedLyrics };
+  return { searchSongs, getCachedSearch, getFeaturedSongs, getSongLyrics, getCachedLyrics, markUnplayable };
 }
 
 export const musicService = createMusicService();

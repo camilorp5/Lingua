@@ -5,11 +5,13 @@ import assert from 'node:assert/strict';
 import {
   FEATURED_QUERIES,
   createMusicService,
+  isPlayableVideo,
   normalizeMusicQuery,
   parseSongTitle,
   toLyricLines,
   toSong
 } from '../services/musicService.js';
+import { LyricsSourceUnavailable, parseIsoDuration, parseLrc, pickLrclibLyrics } from '../services/lyricsSources.js';
 import {
   chunkLines,
   createVaultMatcher,
@@ -54,55 +56,178 @@ test('letra: las líneas solapadas acaban cuando empieza la siguiente', () => {
   assert.equal(lines[1].endSec, 43.84);
 });
 
-test('servicio: guarda búsquedas y letras; lo guardado no vuelve a gastar cuota', async () => {
+const playable = (id, extra = {}) => ({
+  id,
+  snippet: { title: 'Flávio José - Meu Cenário', channelTitle: 'Flávio José' },
+  status: { embeddable: true, privacyStatus: 'public', uploadStatus: 'processed' },
+  contentDetails: { duration: 'PT3M30S' },
+  ...extra
+});
+
+function fakeYouTube(videos, { onSearch } = {}) {
+  return async (endpoint, params) => {
+    if (endpoint.endsWith('/search')) {
+      onSearch?.(params);
+      return { items: videos.map((video) => ({ id: { videoId: video.id }, snippet: video.snippet })) };
+    }
+    const ids = params.id.split(',');
+    return { items: videos.filter((video) => ids.includes(video.id) && video.status) };
+  };
+}
+
+test('solo se ofrecen canciones que se pueden reproducir dentro de la app', () => {
+  assert.equal(isPlayableVideo(playable('a'), 'BR'), true);
+  assert.equal(isPlayableVideo(playable('a', { status: { embeddable: false, privacyStatus: 'public' } }), 'BR'), false);
+  assert.equal(isPlayableVideo(playable('a', { status: { embeddable: true, privacyStatus: 'unlisted' } }), 'BR'), false);
+  assert.equal(isPlayableVideo(playable('a', { contentDetails: { contentRating: { ytRating: 'ytAgeRestricted' } } }), 'BR'), false);
+  assert.equal(isPlayableVideo(playable('a', { contentDetails: { regionRestriction: { blocked: ['BR'] } } }), 'BR'), false);
+  assert.equal(isPlayableVideo(playable('a', { contentDetails: { regionRestriction: { allowed: ['US'] } } }), 'BR'), false);
+  assert.equal(isPlayableVideo(undefined, 'BR'), false);
+});
+
+test('servicio: filtra las no reproducibles, guarda búsquedas y letras sin volver a gastar cuota', async () => {
   process.env.YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY || 'test-key';
   let searches = 0;
   let transcripts = 0;
-  const searchStore = memoryStore();
   const lyricsStore = memoryStore();
+  const unplayableStore = memoryStore();
   const service = createMusicService({
-    searchStore,
+    searchStore: memoryStore(),
     lyricsStore,
-    fetchJson: async (endpoint, params) => {
-      searches += 1;
-      assert.equal(params.videoCategoryId, '10');
-      assert.equal(params.regionCode, 'BR');
-      return { items: [
-        { id: { videoId: 'aaaaaaaaaaa' }, snippet: { title: 'Tribalistas - Já Sei Namorar', channelTitle: 'Tribalistas' } },
-        { id: { videoId: 'aaaaaaaaaaa' }, snippet: { title: 'duplicado', channelTitle: 'x' } }
-      ] };
-    },
-    fetchTranscript: async (videoId) => {
+    unplayableStore,
+    fetchJson: fakeYouTube([
+      playable('aaaaaaaaaaa'),
+      playable('bbbbbbbbbbb', { status: { embeddable: false, privacyStatus: 'public' } }),
+      playable('ccccccccccc'),
+      { id: 'ddddddddddd', snippet: { title: 'sin detalles' } }
+    ], {
+      onSearch: (params) => {
+        searches += 1;
+        assert.equal(params.videoCategoryId, '10');
+        assert.equal(params.videoEmbeddable, 'true');
+        assert.equal(params.regionCode, 'BR');
+      }
+    }),
+    fetchTranscript: async () => {
       transcripts += 1;
-      if (videoId === 'nolyricsxxx') throw new Error('sin subtítulos');
       return { transcript: [{ text: 'Já sei namorar', offset: 1000, duration: 2000 }], language: 'pt-BR' };
-    }
+    },
+    lyricSources: []
   });
-  const query = `Tribalistas ${Date.now()}`;
+  const query = `Meu cenário ${Date.now()}`;
   assert.equal(await service.getCachedSearch(query, 'pt'), null);
   const songs = await service.searchSongs(query, 'pt');
-  assert.equal(songs.length, 1);
+  assert.deepEqual(songs.map((song) => song.videoId), ['aaaaaaaaaaa', 'ccccccccccc']);
+  assert.equal(songs[0].durationSec, 210);
   assert.deepEqual(await service.searchSongs(query.toUpperCase(), 'pt'), songs);
   assert.equal(searches, 1);
 
+  // Una que falla en el reproductor deja de salir, también en lo guardado.
+  await service.markUnplayable('ccccccccccc');
+  assert.deepEqual((await service.searchSongs(query, 'pt')).map((song) => song.videoId), ['aaaaaaaaaaa']);
+  assert.deepEqual(unplayableStore.data.get('ids'), ['ccccccccccc']);
+
   const lyrics = await service.getSongLyrics('aaaaaaaaaaa', 'pt');
-  assert.deepEqual(lyrics, { lines: [{ text: 'Já sei namorar', startSec: 1, endSec: 3 }], language: 'pt-BR' });
+  assert.deepEqual(lyrics, { lines: [{ text: 'Já sei namorar', startSec: 1, endSec: 3 }], synced: true, source: 'youtube', language: 'pt-BR' });
   await service.getSongLyrics('aaaaaaaaaaa', 'pt');
-  assert.deepEqual(await service.getSongLyrics('nolyricsxxx', 'pt'), { lines: [], language: 'pt' });
-  await service.getSongLyrics('nolyricsxxx', 'pt');
-  assert.equal(transcripts, 2, 'cada letra (también «sin letra») se descarga una sola vez');
-  assert.ok(lyricsStore.data.has('pt:aaaaaaaaaaa'));
+  assert.equal(transcripts, 1);
+  assert.ok(lyricsStore.data.has('v2:pt:aaaaaaaaaaa'));
 });
 
-test('servicio: si YouTube limita (429) la letra no se guarda para reintentar', async () => {
+test('letra: YouTube primero, luego LRCLIB (sincronizada antes que sin tiempos) y luego lyrics.ovh', async () => {
+  const calls = [];
+  const make = (sources, transcript) => createMusicService({
+    searchStore: memoryStore(),
+    lyricsStore: memoryStore(),
+    unplayableStore: memoryStore(),
+    fetchJson: fakeYouTube([playable('eeeeeeeeeee')]),
+    fetchTranscript: async () => {
+      calls.push('youtube');
+      if (!transcript) throw new Error('sin subtítulos');
+      return { transcript, language: 'pt' };
+    },
+    lyricSources: sources
+  });
+  const lrclibSynced = { name: 'lrclib', fetch: async (info) => {
+    calls.push(`lrclib:${info.artist}|${info.title}|${info.durationSec}`);
+    return { lines: [{ text: 'Onde o céu azul', startSec: 10, endSec: 14 }], synced: true };
+  } };
+  const plainSource = (name) => ({ name, fetch: async () => { calls.push(name); return { lines: [{ text: 'letra' }], synced: false }; } });
+  const emptySource = (name) => ({ name, fetch: async () => { calls.push(name); return null; } });
+
+  const fromLrclib = await make([lrclibSynced, plainSource('lyrics.ovh')]).getSongLyrics('eeeeeeeeeee', 'pt');
+  assert.deepEqual(calls, ['youtube', 'lrclib:Flávio José|Meu Cenário|210']);
+  assert.equal(fromLrclib.source, 'lrclib');
+  assert.equal(fromLrclib.synced, true);
+
+  calls.length = 0;
+  const fromOvh = await make([emptySource('lrclib'), plainSource('lyrics.ovh')]).getSongLyrics('eeeeeeeeeee', 'pt');
+  assert.deepEqual(calls, ['youtube', 'lrclib', 'lyrics.ovh']);
+  assert.deepEqual(fromOvh, { lines: [{ text: 'letra' }], synced: false, source: 'lyrics.ovh', language: 'pt' });
+
+  // Sin tiempos en una fuente: se sigue buscando una sincronizada en las demás.
+  calls.length = 0;
+  const syncedLater = await make([plainSource('lrclib'), { ...lrclibSynced, name: 'otra' }]).getSongLyrics('eeeeeeeeeee', 'pt');
+  assert.equal(syncedLater.source, 'otra');
+
+  calls.length = 0;
+  const fromYouTube = await make([lrclibSynced], [{ text: 'hola', offset: 0, duration: 1000 }]).getSongLyrics('eeeeeeeeeee', 'pt');
+  assert.deepEqual(calls, ['youtube'], 'con subtítulos de YouTube no se consulta nada más');
+  assert.equal(fromYouTube.source, 'youtube');
+
+  // Sin letra en ninguna fuente: se guarda «sin letra».
+  const none = await make([emptySource('lrclib')]).getSongLyrics('eeeeeeeeeee', 'pt');
+  assert.deepEqual(none, { lines: [], synced: false, source: null, language: 'pt' });
+});
+
+test('si una fuente falla por la red, «sin letra» no se guarda (se reintenta luego)', async () => {
   const lyricsStore = memoryStore();
   const service = createMusicService({
     searchStore: memoryStore(),
     lyricsStore,
-    fetchTranscript: async () => { throw Object.assign(new Error('429'), { status: 429 }); }
+    unplayableStore: memoryStore(),
+    fetchJson: fakeYouTube([playable('fffffffffff')]),
+    fetchTranscript: async () => { throw Object.assign(new Error('429'), { status: 429 }); },
+    lyricSources: [{ name: 'lrclib', fetch: async () => { throw new LyricsSourceUnavailable('timeout'); } }]
   });
-  await assert.rejects(service.getSongLyrics(`r${Date.now()}`.slice(0, 11).padEnd(11, 'x'), 'pt'), { status: 429 });
+  await assert.rejects(service.getSongLyrics('fffffffffff', 'pt'), { status: 429 });
   assert.equal(lyricsStore.data.size, 0);
+});
+
+test('LRC: tiempos, varias marcas por línea, offset y pausas', () => {
+  const lines = parseLrc(`[ar:Flávio José]
+[ti:Meu Cenário]
+[00:12.50] Onde o céu azul é mais azul
+[00:16.00][01:20.00] Meu cenário
+[00:19.00]
+[00:21.20] De um lugar`);
+  assert.deepEqual(lines, [
+    { text: 'Onde o céu azul é mais azul', startSec: 12.5, endSec: 16 },
+    { text: 'Meu cenário', startSec: 16, endSec: 19 },
+    { text: 'De um lugar', startSec: 21.2, endSec: 80 },
+    { text: 'Meu cenário', startSec: 80, endSec: 86 }
+  ]);
+  assert.equal(parseLrc('[offset:+500]\n[00:10.00] uno')[0].startSec, 9.5);
+  assert.equal(parseIsoDuration('PT3M30S'), 210);
+  assert.equal(parseIsoDuration('PT1H2S'), 3602);
+  assert.equal(parseIsoDuration('nada'), null);
+});
+
+test('LRCLIB: título parecido y duración cercana; si no cuadra la duración, sin sincronizar', () => {
+  const results = [
+    { trackName: 'Outra Música', duration: 210, syncedLyrics: '[00:01.00] no' },
+    { trackName: 'Meu Cenário (Ao Vivo)', duration: 260, syncedLyrics: '[00:01.00] ao vivo', plainLyrics: 'ao vivo' },
+    { trackName: 'Meu Cenário', duration: 212, syncedLyrics: '[00:05.00] estúdio' },
+    { trackName: 'Meu Cenário', duration: 211, instrumental: true }
+  ];
+  assert.deepEqual(pickLrclibLyrics(results, { title: 'Meu Cenário', durationSec: 210 }), {
+    lines: [{ text: 'estúdio', startSec: 5, endSec: 11 }], synced: true
+  });
+  // Video de 5 minutos: ninguna pista dura parecido → letra sin tiempos.
+  assert.deepEqual(pickLrclibLyrics(results, { title: 'Meu Cenário', durationSec: 300 }), {
+    lines: [{ text: 'ao vivo' }], synced: false
+  });
+  assert.equal(pickLrclibLyrics(results, { title: 'Asa Branca', durationSec: 210 }), null);
 });
 
 test('hay canción recomendada para cada idioma de la app', () => {

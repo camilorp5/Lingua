@@ -614,7 +614,6 @@ export default {
   "Tu repertorio": "Dein Repertoire",
   "Aún no tienes canciones. Búscalas y pulsa ＋ para añadirlas.": "Noch keine Songs. Such sie und tippe auf ＋, um sie hinzuzufügen.",
   "Recomendada para empezar": "Empfohlen für den Anfang",
-  "La letra sale de los subtítulos de YouTube en {language}. Si una canción no la tiene, prueba otra versión (por ejemplo, con «lyrics» o «letra»).": "Der Text stammt aus den YouTube-Untertiteln auf {language}. Wenn ein Song keine hat, probier eine andere Version (zum Beispiel mit „lyrics“ oder „Songtext“).",
   "Volver a la lista de canciones": "Zurück zur Songliste",
   "En tu repertorio": "In deinem Repertoire",
   "Repertorio": "Repertoire",
@@ -623,9 +622,16 @@ export default {
   "Traducir letra": "Text übersetzen",
   "De tu bóveda:": "Aus deinem Tresor:",
   "Cargando letra…": "Text wird geladen…",
-  "Esta canción no tiene letra sincronizada en este idioma. Puedes escucharla igual o buscar otra versión.": "Dieser Song hat keinen synchronisierten Text in dieser Sprache. Du kannst ihn trotzdem hören oder eine andere Version suchen.",
   "No se pudo cargar la letra. Inténtalo más tarde.": "Der Text konnte nicht geladen werden. Versuch es später erneut.",
   "Pausar": "Pause",
   "Reproducir": "Abspielen",
-  "Cerrar la canción": "Song schließen"
+  "Cerrar la canción": "Song schließen",
+  "No se puede reproducir en la app": "Kann in der App nicht abgespielt werden",
+  "Solo salen canciones que se pueden reproducir aquí. La letra se busca en los subtítulos de YouTube en {language}, luego en LRCLIB y en lyrics.ovh.": "Es erscheinen nur Songs, die hier abgespielt werden können. Der Text wird in den YouTube-Untertiteln auf {language} gesucht, dann bei LRCLIB und lyrics.ovh.",
+  "Letra: {source}": "Text: {source}",
+  "sin sincronizar": "nicht synchronisiert",
+  "Sincronía": "Synchronisierung",
+  "Letra antes": "Text früher",
+  "Letra después": "Text später",
+  "No encontramos la letra de esta canción (ni en YouTube, ni en LRCLIB, ni en lyrics.ovh). Puedes escucharla igual o buscar otra versión.": "Wir haben den Text dieses Songs nicht gefunden (weder auf YouTube noch bei LRCLIB oder lyrics.ovh). Du kannst ihn trotzdem hören oder eine andere Version suchen."
 };

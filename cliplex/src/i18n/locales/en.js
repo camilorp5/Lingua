@@ -614,7 +614,6 @@ export default {
   "Tu repertorio": "Your repertoire",
   "Aún no tienes canciones. Búscalas y pulsa ＋ para añadirlas.": "No songs yet. Search for them and tap ＋ to add them.",
   "Recomendada para empezar": "Recommended to start",
-  "La letra sale de los subtítulos de YouTube en {language}. Si una canción no la tiene, prueba otra versión (por ejemplo, con «lyrics» o «letra»).": "The lyrics come from the YouTube subtitles in {language}. If a song doesn't have them, try another version (for example, with “lyrics”).",
   "Volver a la lista de canciones": "Back to the song list",
   "En tu repertorio": "In your repertoire",
   "Repertorio": "Repertoire",
@@ -623,9 +622,16 @@ export default {
   "Traducir letra": "Translate lyrics",
   "De tu bóveda:": "From your vault:",
   "Cargando letra…": "Loading lyrics…",
-  "Esta canción no tiene letra sincronizada en este idioma. Puedes escucharla igual o buscar otra versión.": "This song has no synced lyrics in this language. You can still listen to it or look for another version.",
   "No se pudo cargar la letra. Inténtalo más tarde.": "Couldn't load the lyrics. Try again later.",
   "Pausar": "Pause",
   "Reproducir": "Play",
-  "Cerrar la canción": "Close the song"
+  "Cerrar la canción": "Close the song",
+  "No se puede reproducir en la app": "Can't be played in the app",
+  "Solo salen canciones que se pueden reproducir aquí. La letra se busca en los subtítulos de YouTube en {language}, luego en LRCLIB y en lyrics.ovh.": "Only songs that can be played here are shown. Lyrics are looked up in the YouTube subtitles in {language}, then on LRCLIB and lyrics.ovh.",
+  "Letra: {source}": "Lyrics: {source}",
+  "sin sincronizar": "not synced",
+  "Sincronía": "Sync",
+  "Letra antes": "Lyrics earlier",
+  "Letra después": "Lyrics later",
+  "No encontramos la letra de esta canción (ni en YouTube, ni en LRCLIB, ni en lyrics.ovh). Puedes escucharla igual o buscar otra versión.": "We couldn't find the lyrics for this song (not on YouTube, LRCLIB or lyrics.ovh). You can still listen to it or look for another version."
 };

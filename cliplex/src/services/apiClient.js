@@ -513,8 +513,35 @@ export async function fetchFeaturedSongs({ lang }) {
   return (data.songs || []).filter((song) => song?.videoId).map(normalizeSong);
 }
 
-/** Letra sincronizada: [{ text, startSec, endSec }] (vacía si la canción no tiene subtítulos). */
+// Canciones que no se pudieron reproducir en esta sesión: desaparecen de las listas al momento.
+const unplayableSongs = new Set();
+
+export function isSongUnplayable(videoId) {
+  return unplayableSongs.has(videoId);
+}
+
+/** Avisa de que una canción no se puede reproducir dentro de la app (deja de ofrecerse a todos). */
+export function reportUnplayableSong(videoId) {
+  unplayableSongs.add(videoId);
+  // Las búsquedas guardadas en la sesión se vuelven a pedir ya sin ella.
+  musicCache.clear();
+  return fetch(`${API_BASE_URL}/api/music/unplayable`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ videoId })
+  }).catch(() => {});
+}
+
+/**
+ * Letra de una canción: { lines, synced, source }. Sincronizada: líneas { text, startSec,
+ * endSec }; sin sincronizar (synced: false): líneas { text }. `source`: 'youtube', 'lrclib',
+ * 'lyrics.ovh' o null (sin letra).
+ */
 export async function fetchSongLyrics({ videoId, lang }) {
   const data = await getMusicJson('/api/music/lyrics', { videoId, lang });
-  return normalizeClip({ lines: data.lines || [] }).lines;
+  const synced = data.synced !== false;
+  const lines = synced
+    ? normalizeClip({ lines: data.lines || [] }).lines
+    : (data.lines || []).map((line) => ({ text: cleanTranscriptText(line?.text) })).filter((line) => line.text);
+  return { lines, synced: synced && lines.length > 0, source: lines.length ? data.source || null : null };
 }

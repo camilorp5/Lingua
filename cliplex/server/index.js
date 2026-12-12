@@ -108,6 +108,8 @@ const rateLimits = {
   // Lingua Music: búsquedas de canciones y letras que no están guardadas (gastan cuota de YouTube).
   musicSearches: createRateLimiter({ name: 'búsquedas de música', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_MUSIC_SEARCHES_PER_HOUR', 30) }),
   musicLyrics: createRateLimiter({ name: 'letras de canciones', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_MUSIC_LYRICS_PER_HOUR', 60) }),
+  // Canciones que el reproductor no pudo reproducir dentro de la app (se excluyen para todos).
+  musicReports: createRateLimiter({ name: 'canciones no reproducibles', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_MUSIC_REPORTS_PER_HOUR', 30) }),
   // Reportes de subtítulos.
   reports: createRateLimiter({ name: 'reportes', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_REPORTS_PER_HOUR', 30) })
 };
@@ -698,6 +700,21 @@ app.get('/api/music/featured', async (req, res) => {
     return res.json({ lang, songs: await musicService.getFeaturedSongs(lang) });
   } catch (err) {
     return sendMusicError(res, err, '/api/music/featured');
+  }
+});
+
+// El reproductor insertado dio error de «no se permite reproducir fuera de YouTube» (101/150):
+// la canción deja de salir en las búsquedas de todos.
+app.post('/api/music/unplayable', async (req, res) => {
+  const videoId = typeof req.body?.videoId === 'string' ? req.body.videoId : '';
+  if (!VIDEO_ID_PATTERN.test(videoId)) return res.status(400).json({ error: 'Video inválido' });
+  const allowance = rateLimits.musicReports.consume(getClientKey(req));
+  if (!allowance.allowed) return sendRateLimited(res, allowance, rateLimits.musicReports.name);
+  try {
+    await musicService.markUnplayable(videoId);
+    return res.json({ ok: true });
+  } catch (err) {
+    return sendMusicError(res, err, '/api/music/unplayable');
   }
 });
 

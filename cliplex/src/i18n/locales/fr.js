@@ -614,7 +614,6 @@ export default {
   "Tu repertorio": "Ton répertoire",
   "Aún no tienes canciones. Búscalas y pulsa ＋ para añadirlas.": "Pas encore de chansons. Cherche-les et touche ＋ pour les ajouter.",
   "Recomendada para empezar": "Recommandée pour commencer",
-  "La letra sale de los subtítulos de YouTube en {language}. Si una canción no la tiene, prueba otra versión (por ejemplo, con «lyrics» o «letra»).": "Les paroles viennent des sous-titres YouTube en {language}. Si une chanson n’en a pas, essaie une autre version (par exemple avec « paroles » ou « lyrics »).",
   "Volver a la lista de canciones": "Retour à la liste des chansons",
   "En tu repertorio": "Dans ton répertoire",
   "Repertorio": "Répertoire",
@@ -623,9 +622,16 @@ export default {
   "Traducir letra": "Traduire les paroles",
   "De tu bóveda:": "De ton coffre :",
   "Cargando letra…": "Chargement des paroles…",
-  "Esta canción no tiene letra sincronizada en este idioma. Puedes escucharla igual o buscar otra versión.": "Cette chanson n’a pas de paroles synchronisées dans cette langue. Tu peux l’écouter quand même ou chercher une autre version.",
   "No se pudo cargar la letra. Inténtalo más tarde.": "Impossible de charger les paroles. Réessaie plus tard.",
   "Pausar": "Pause",
   "Reproducir": "Lire",
-  "Cerrar la canción": "Fermer la chanson"
+  "Cerrar la canción": "Fermer la chanson",
+  "No se puede reproducir en la app": "Lecture impossible dans l’app",
+  "Solo salen canciones que se pueden reproducir aquí. La letra se busca en los subtítulos de YouTube en {language}, luego en LRCLIB y en lyrics.ovh.": "Seules les chansons lisibles ici apparaissent. Les paroles sont cherchées dans les sous-titres YouTube en {language}, puis sur LRCLIB et lyrics.ovh.",
+  "Letra: {source}": "Paroles : {source}",
+  "sin sincronizar": "non synchronisées",
+  "Sincronía": "Synchro",
+  "Letra antes": "Paroles plus tôt",
+  "Letra después": "Paroles plus tard",
+  "No encontramos la letra de esta canción (ni en YouTube, ni en LRCLIB, ni en lyrics.ovh). Puedes escucharla igual o buscar otra versión.": "Paroles introuvables pour cette chanson (ni sur YouTube, ni sur LRCLIB, ni sur lyrics.ovh). Tu peux l’écouter quand même ou chercher une autre version."
 };

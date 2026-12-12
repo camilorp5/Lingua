@@ -614,7 +614,6 @@ export default {
   "Tu repertorio": "Seu repertório",
   "Aún no tienes canciones. Búscalas y pulsa ＋ para añadirlas.": "Você ainda não tem músicas. Busque e toque em ＋ para adicioná-las.",
   "Recomendada para empezar": "Recomendada para começar",
-  "La letra sale de los subtítulos de YouTube en {language}. Si una canción no la tiene, prueba otra versión (por ejemplo, con «lyrics» o «letra»).": "A letra vem das legendas do YouTube em {language}. Se uma música não tiver, tente outra versão (por exemplo, com “letra” ou “lyrics”).",
   "Volver a la lista de canciones": "Voltar à lista de músicas",
   "En tu repertorio": "No seu repertório",
   "Repertorio": "Repertório",
@@ -623,9 +622,16 @@ export default {
   "Traducir letra": "Traduzir letra",
   "De tu bóveda:": "Do seu cofre:",
   "Cargando letra…": "Carregando letra…",
-  "Esta canción no tiene letra sincronizada en este idioma. Puedes escucharla igual o buscar otra versión.": "Esta música não tem letra sincronizada neste idioma. Você pode ouvi-la mesmo assim ou buscar outra versão.",
   "No se pudo cargar la letra. Inténtalo más tarde.": "Não foi possível carregar a letra. Tente mais tarde.",
   "Pausar": "Pausar",
   "Reproducir": "Tocar",
-  "Cerrar la canción": "Fechar a música"
+  "Cerrar la canción": "Fechar a música",
+  "No se puede reproducir en la app": "Não pode ser tocada no app",
+  "Solo salen canciones que se pueden reproducir aquí. La letra se busca en los subtítulos de YouTube en {language}, luego en LRCLIB y en lyrics.ovh.": "Só aparecem músicas que podem ser tocadas aqui. A letra é buscada nas legendas do YouTube em {language}, depois no LRCLIB e no lyrics.ovh.",
+  "Letra: {source}": "Letra: {source}",
+  "sin sincronizar": "sem sincronizar",
+  "Sincronía": "Sincronia",
+  "Letra antes": "Letra antes",
+  "Letra después": "Letra depois",
+  "No encontramos la letra de esta canción (ni en YouTube, ni en LRCLIB, ni en lyrics.ovh). Puedes escucharla igual o buscar otra versión.": "Não encontramos a letra desta música (nem no YouTube, nem no LRCLIB, nem no lyrics.ovh). Você pode ouvi-la mesmo assim ou buscar outra versão."
 };
