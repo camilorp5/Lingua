@@ -24,6 +24,8 @@ export default function VaultView({
   onAdd,
   onRemove,
   onGoToFeed,
+  // Ver todos los videos de una palabra (guardada o disponible).
+  onWatchWord,
   wordStatuses = {},
   wordLevels = {}
 }) {
@@ -148,6 +150,14 @@ export default function VaultView({
                 </div>
                 <button
                   type="button"
+                  onClick={() => onWatchWord(word.word)}
+                  aria-label={t('Ver videos de {word}', { word: word.word })}
+                  className="shrink-0 rounded-xl bg-purple-500 px-3 py-2 text-xs font-black text-white hover:bg-purple-400"
+                >
+                  ▶ {t('Ver videos')}
+                </button>
+                <button
+                  type="button"
                   onClick={() => onRemove(word)}
                   aria-label={t('Quitar {word} de la bóveda', { word: word.word })}
                   className="shrink-0 px-2 text-slate-400"
@@ -194,22 +204,33 @@ export default function VaultView({
           {availableWords.map((item) => {
             const isOn = selected.includes(item.word.toLowerCase());
             return (
-              <button
+              <div
                 key={item.word}
-                type="button"
-                onClick={() => toggle(item.word)}
-                aria-pressed={isOn}
-                title={t('{count} videos', { count: item.clips })}
-                className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-bold transition-colors ${
+                className={`flex items-stretch overflow-hidden rounded-full border text-sm font-bold transition-colors ${
                   isOn
                     ? 'border-amber-400 bg-amber-400/15 text-amber-300'
                     : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-500'
                 }`}
               >
-                <span>{isOn ? '✓' : '＋'}</span>
-                <span>{item.word}</span>
-                <span className="text-[10px] font-normal text-slate-400">🎬 {item.clips}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => toggle(item.word)}
+                  aria-pressed={isOn}
+                  className="flex items-center gap-1.5 py-1.5 pl-3 pr-2"
+                >
+                  <span>{isOn ? '✓' : '＋'}</span>
+                  <span>{item.word}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onWatchWord(item.word)}
+                  aria-label={t('Ver videos de {word}', { word: item.word })}
+                  title={t('Ver videos de {word}', { word: item.word })}
+                  className="border-l border-slate-700 py-1.5 pl-2 pr-3 text-[11px] text-purple-300 hover:bg-purple-500/20"
+                >
+                  ▶ {item.clips}
+                </button>
+              </div>
             );
           })}
         </div>

@@ -656,5 +656,9 @@ export default {
   "Todos": "Tous",
   "Canciones de {artist}": "Chansons de {artist}",
   "Cerrar resultados": "Fermer les résultats",
-  "Escuchadas recientemente": "Écoutées récemment"
+  "Escuchadas recientemente": "Écoutées récemment",
+  "Videos de «{word}»": "Vidéos de « {word} »",
+  "Volver a la bóveda": "Retour au coffre",
+  "No hay videos disponibles de «{word}».": "Aucune vidéo disponible pour « {word} ».",
+  "Ver videos de {word}": "Voir les vidéos de {word}"
 };

@@ -8,6 +8,7 @@ import ProfileView from './components/profile/ProfileView.jsx';
 import ReelsFeed from './components/reels/ReelsFeed.jsx';
 import SrsView from './components/srs/SrsView.jsx';
 import VaultView from './components/vault/VaultView.jsx';
+import WordVideosView from './components/vault/WordVideosView.jsx';
 import EvaluationView from './components/evaluation/EvaluationView.jsx';
 import MusicView from './components/music/MusicView.jsx';
 import useMusicLibrary from './hooks/useMusicLibrary.js';
@@ -95,6 +96,8 @@ export default function App() {
   // Canción que suena en Lingua Music (se recuerda al cambiar de pestaña; se quita al cambiar de idioma).
   const [currentSong, setCurrentSong] = useState(null);
   const [selectedWordModal, setSelectedWordModal] = useState(null);
+  // Palabra cuyos videos se están viendo desde la bóveda: { word, lang } (null = lista de palabras).
+  const [vaultVideosWord, setVaultVideosWord] = useState(null);
   const [importUrl, setImportUrl] = useState('');
   const [importedLesson, setImportedLesson] = useState(null);
   const [importError, setImportError] = useState('');
@@ -506,6 +509,7 @@ export default function App() {
 
   function handleSelectTab(tab) {
     if (activeTab === 'immersion' && tab !== 'immersion') reshuffleFeed();
+    setVaultVideosWord(null);
     setActiveTab(tab);
   }
 
@@ -544,11 +548,13 @@ export default function App() {
             resetDeck();
             resetMixedFeed();
             setCurrentSong(null);
+            setVaultVideosWord(null);
             setTargetLang(language);
           }}
           appMode={appMode}
           onAppModeChange={(mode) => {
             setAppMode(mode);
+            setVaultVideosWord(null);
             setActiveTab('immersion');
           }}
           onUiLanguageChange={setUiLang}
@@ -662,8 +668,28 @@ export default function App() {
               onAdd={addWordToVault}
               onRemove={(word) => removeWord(word.word, vaultLanguage)}
               onGoToFeed={() => handleSelectTab('immersion')}
+              onWatchWord={(word) => setVaultVideosWord({ word, lang: vaultLanguage })}
               wordStatuses={wordStatuses}
               wordLevels={evaluation.levelsByLanguage[vaultLanguage]}
+            />
+          )}
+          {/* Encima de la bóveda (que sigue montada): al volver se conserva el scroll. */}
+          {activeTab === 'vault' && vaultVideosWord?.lang === vaultLanguage && (
+            <WordVideosView
+              key={`${vaultVideosWord.lang}:${vaultVideosWord.word}`}
+              word={vaultVideosWord.word}
+              targetLang={vaultLanguage}
+              uiLang={uiLang}
+              activeProfileId={activeProfileId}
+              isVideoBlocked={isVideoBlocked}
+              getSeenAt={getSeenAt}
+              onClose={() => setVaultVideosWord(null)}
+              hideTranslation={hideTranslation}
+              hideKeyword={learningSettings.hideKeyword}
+              onSelectWord={(selection) => setSelectedWordModal({ ...selection, targetLang: vaultLanguage })}
+              onRemoveClip={handleRemoveClip}
+              onReportSubtitles={handleReportSubtitles}
+              onClipWatched={handleClipWatched}
             />
           )}
           {activeTab === 'evaluate' && (
