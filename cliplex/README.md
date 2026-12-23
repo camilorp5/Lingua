@@ -106,12 +106,21 @@ Every search (from the app, `warm-cache`, `refresh-videos` and `top-up-clips`) c
 
 1. **Preferred channels**: up to 2 clips per cached channel video.
 2. **Qdrant**: every stored transcript that contains the word, whichever search downloaded it. One clip per video.
-3. **YouTube search** (spends Data API quota): a search with manual captions, a broader one including auto-generated captions, one with the word's inflected forms (verbs/adjectives) and, only if clips are still missing, the second page of the broader search. One clip per video.
+3. **YouTube search** (spends Data API quota): a search with manual captions, a broader one including auto-generated captions, one with the word's inflected forms (verbs/adjectives), up to three with the word **in context** (everyday expressions and situations in which people say it, written by Groq: `searchPhrases.js`) and, only if clips are still missing, the second page of the broader search. One clip per video.
 4. **Second moments**: if there are still fewer than 15, another moment of the same videos (at least 20 s away from the first one, with a different sentence). At most 2 clips per video.
 
 Language check for Portuguese: YouTube Studio lets creators tag a video as "Portuguese (Portugal)", and most Brazilian channels do so by mistake without declaring the audio language. A video tagged only `pt-PT` with no audio language is therefore accepted unless its channel's country is Portugal (`excludedCountries` in `languagePolicy.js`). A video whose **audio** is declared `pt-PT`, or whose subtitle track is `pt-PT`, is still rejected.
 
-YouTube quota: a search costs 100 units, so a word that needs YouTube spends 200–400 units (the default daily quota is 10,000). Words already covered by channels and Qdrant spend nothing.
+### Words with few videos
+
+A search that YouTube cut short (subtitles blocked with a 429, quota exhausted, half of the transcripts failing) is saved as *partial*, never as final. Whenever the app asks for saved words (`/api/clips` or `/api/clips/batch`), the server picks up to 3 of them, those with the fewest clips, and looks for more in the background, one at a time (`clipImprover.js`). It keeps the clips the word already has. Eligible words:
+
+- **Partial** results: after 6 hours, then 1, 3 and 7 days if they keep failing.
+- **Complete results with fewer than 12 clips**: after 1, 7 and then every 30 days. The first retry uses three other in-context queries; later ones repeat the basic searches to catch new uploads. Results saved before attempts were counted are retried the first time they are requested.
+
+These searches count against the client's new-search limit and stop once half of the daily YouTube budget is spent. To improve every word at once, run `npm run top-up-clips -- --all` from your own network.
+
+YouTube quota: a search costs 100 units, so a word that needs YouTube spends 200–700 units (the default daily quota is 10,000). Words already covered by channels and Qdrant spend nothing.
 
 ## Updating words and videos
 
@@ -306,7 +315,7 @@ For a separately hosted frontend, set `VITE_API_BASE_URL` to the API origin at b
 | `npm run review-subtitles -- [--all] [--regenerate <id,id…\|all>] [--ban <id,id…>] [--dismiss <id,id…>] [--dry-run]` | Review subtitle reports sent from the app ([Subtitle reports](#subtitle-reports)) |
 | `npm run top-up-clips -- (--lang <code> <words...> \| --all [--lang <code>]) [--no-youtube] [--dry-run]` | Fill words up to 15 clips without clearing the search cache: preferred channels first, then Qdrant, then YouTube |
 | `npm run warm-search-results -- [--lang <code>] [--force]` | Save the finished clip list of every word that has stored videos to Qdrant, without YouTube. Run it after changing the search logic or `SEARCH_CACHE_VERSION` |
-| `npm run generate-stories -- [--lang <code>] [--count 50]` | Write short stories for the *Completa la historia* game with Groq (2–4 words that already have videos per story) and save them to Qdrant, up to `--count` per language. Incremental. The server also writes stories on demand for vault words that no stored story uses yet (up to 2 per game): words saved in the last 14 days get theirs in the same game (waits up to 15 s), older ones in the background. Each game picks the stored stories that cover the most vault words, new and red/yellow ones first |
+| `npm run generate-stories -- [--lang <code>] [--count 50]` | Write short stories for the *Completa la historia* game with Groq (2–4 words that already have videos per story) and save them to Qdrant, up to `--count` per language. Incremental. The server also writes stories on demand for vault words that no stored story uses yet (up to 2 per game): words saved in the last 14 days get theirs in the same game (waits up to 15 s), older ones in the background. Each game picks the stored stories that cover the most vault words, new and red/yellow ones first, leaving stories and words already seen on that device for last |
 | `npm run cache-channels -- [--lang <code>] [--refresh] [--prune] [--dry-run]` | Cache random long videos from the preferred channels |
 
 ## Security limits

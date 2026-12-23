@@ -7,8 +7,8 @@ import { t } from '../../../i18n/index.js';
 const FLIP_BACK_MS = 1100;
 
 /** Memorama: emparejar cada palabra con su significado dando la vuelta a las cartas. */
-export default function MemoryGame({ entries, onResult, onBack, onPlayWord }) {
-  const [seed, setSeed] = useState(() => Date.now());
+export default function MemoryGame({ entries, onResult, onBack, onNewGame, onPlayWord }) {
+  const [seed] = useState(() => Date.now());
   const deck = useMemo(() => buildMemoryDeck(entries, createRandom(seed)), [entries, seed]);
   const [flipped, setFlipped] = useState([]);
   const [matched, setMatched] = useState([]);
@@ -24,14 +24,6 @@ export default function MemoryGame({ entries, onResult, onBack, onPlayWord }) {
     const timer = setTimeout(() => setFlipped([]), FLIP_BACK_MS);
     return () => clearTimeout(timer);
   }, [deck, flipped]);
-
-  function restart() {
-    setSeed((value) => value + 7919);
-    setFlipped([]);
-    setMatched([]);
-    setMoves(0);
-    setMissedPairs([]);
-  }
 
   function flip(card) {
     if (matched.includes(card.pairKey) || flipped.includes(card.id) || flipped.length === 2) return;
@@ -52,8 +44,8 @@ export default function MemoryGame({ entries, onResult, onBack, onPlayWord }) {
   }
 
   return (
-    <GameShell icon="🃏" title={t('Memorama')} subtitle={t('{matched}/{total} parejas · {moves} jugadas', { matched: matched.length, total: entries.length, moves })} onBack={onBack} onRestart={restart}>
-      {done && <GameOver title={t('¡Todas las parejas!')} detail={t('En {moves} jugadas (lo mínimo son {min}).', { moves, min: entries.length })} onRestart={restart} onBack={onBack} />}
+    <GameShell icon="🃏" title={t('Memorama')} subtitle={t('{matched}/{total} parejas · {moves} jugadas', { matched: matched.length, total: entries.length, moves })} onBack={onBack} onRestart={onNewGame}>
+      {done && <GameOver title={t('¡Todas las parejas!')} detail={t('En {moves} jugadas (lo mínimo son {min}).', { moves, min: entries.length })} onRestart={onNewGame} onBack={onBack} />}
       <div className="grid grid-cols-3 gap-2">
         {deck.map((card) => {
           const isMatched = matched.includes(card.pairKey);

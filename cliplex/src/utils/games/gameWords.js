@@ -2,6 +2,7 @@
 // Funciones puras, probadas en server/tests/games.test.js.
 import { getCardContent, getWordKey } from '../flashcards.js';
 import { t } from '../../i18n/index.js';
+import { getPlayPriority, normalizeGameHistory } from './gameHistory.js';
 import { hideWordInText, revealsWord } from './hideWord.js';
 
 /** Aleatorio reproducible a partir de un número (para pruebas y partidas repetibles). */
@@ -55,15 +56,13 @@ export function isSingleWord(word) {
   return /^\p{L}+$/u.test(String(word || '').trim());
 }
 
-// Prioridad: primero lo que cuesta (rojas, amarillas), luego nuevas, al final las dominadas.
-const STATUS_PRIORITY = { red: 0, yellow: 1, green: 3 };
-
 /**
  * Entradas de juego a partir de la bóveda: { key, word, meaning, example, translation? }.
- * `statuses` (colores de la evaluación) ordena: rojas y amarillas primero, el resto al azar.
+ * Primero las que llevan más partidas sin salir (`history`, ver gameHistory.js); las rojas y
+ * amarillas (`statuses`) vuelven antes. En empate, al azar.
  * `filter` deja solo las que sirven para un juego concreto.
  */
-export function pickGameEntries(vaultWords, { count = 8, statuses = {}, random = Math.random, filter = () => true, uiLang = '' } = {}) {
+export function pickGameEntries(vaultWords, { count = 8, statuses = {}, history, random = Math.random, filter = () => true, uiLang = '' } = {}) {
   const seen = new Set();
   const entries = [];
   for (const entry of vaultWords || []) {
@@ -81,9 +80,10 @@ export function pickGameEntries(vaultWords, { count = 8, statuses = {}, random =
     if (typeof translation === 'string' && translation.trim()) item.translation = translation.trim();
     if (filter(item)) entries.push(item);
   }
+  const played = normalizeGameHistory(history);
   return shuffle(entries, random)
-    .map((item, index) => ({ item, index, priority: STATUS_PRIORITY[statuses[item.key]] ?? 2 }))
-    .sort((left, right) => left.priority - right.priority || left.index - right.index)
+    .map((item, index) => ({ item, index, priority: getPlayPriority(played, item.key, statuses[item.key]) }))
+    .sort((left, right) => right.priority - left.priority || left.index - right.index)
     .slice(0, count)
     .map(({ item }) => item);
 }

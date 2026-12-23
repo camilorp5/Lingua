@@ -631,6 +631,7 @@ export default function App() {
           )}
           {activeTab === 'friction' && (
             <FrictionView
+              profileId={activeProfileId}
               vaultWords={vaultWords}
               lang={vaultLanguage}
               uiLang={uiLang}

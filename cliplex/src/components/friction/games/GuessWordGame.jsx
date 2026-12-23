@@ -18,7 +18,7 @@ const LEVEL_LABELS = { hard: tk('Pista difícil'), medium: tk('Pista media'), ea
  * pista o fallar, baja la dificultad (categoría, sinónimos, definición, frase, letras...).
  * Hay que ESCRIBIR la palabra. Cuantas menos pistas, más puntos.
  */
-export default function GuessWordGame({ entries, lang, onResult, onBack, onPlayWord }) {
+export default function GuessWordGame({ entries, lang, onResult, onBack, onNewGame, onPlayWord }) {
   const rounds = useMemo(() => entries.slice(0, ROUNDS), [entries]);
   const [round, setRound] = useState(0);
   const [cluesByWord, setCluesByWord] = useState({}); // key -> clues | null (sin pistas del servidor)
@@ -52,15 +52,6 @@ export default function GuessWordGame({ entries, lang, onResult, onBack, onPlayW
   const ladder = entry && loaded ? buildClueLadder(entry, cluesByWord[entry.key]) : [];
   const visible = ladder.slice(0, shown);
   const level = getClueLevel(shown - 1, ladder.length);
-
-  function restart() {
-    setRound(0);
-    setShown(1);
-    setGuess('');
-    setMisses([]);
-    setOutcome(null);
-    setTotal(0);
-  }
 
   function revealMore() {
     setShown((value) => Math.min(value + 1, ladder.length));
@@ -104,10 +95,10 @@ export default function GuessWordGame({ entries, lang, onResult, onBack, onPlayW
       title={t('Adivina la palabra')}
       subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total} · {points} puntos', { n: round + 1, total: rounds.length, points: total })}
       onBack={onBack}
-      onRestart={restart}
+      onRestart={onNewGame}
     >
       {finished ? (
-        <GameOver title={t('{points} puntos', { points: total })} detail={t('Máximo posible: {max}.', { max: rounds.length * 10 })} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('{points} puntos', { points: total })} detail={t('Máximo posible: {max}.', { max: rounds.length * 10 })} onRestart={onNewGame} onBack={onBack} />
       ) : !loaded ? (
         <section className="flex flex-col items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center">
           <span className="animate-pulse text-3xl">🕵️</span>

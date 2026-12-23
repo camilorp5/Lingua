@@ -41,7 +41,8 @@ export function getSearchResultPointId(key) {
 }
 
 /**
- * Punto de Qdrant → entrada de búsqueda: { status: 200, body: clips, partial?, partialSince? }
+ * Punto de Qdrant → entrada de búsqueda: { status: 200, body: clips, partial?, partialSince?,
+ * attempts?, tries?, checkedAt? }
  * o { status: 404, body: { error }, expiresAt }. Los puntos antiguos (solo `clips`) son 200.
  */
 export function toSearchEntry(payload) {
@@ -54,6 +55,9 @@ export function toSearchEntry(payload) {
   if (!Array.isArray(payload.clips)) return null;
   const entry = { status: 200, body: payload.clips };
   if (payload.partial) Object.assign(entry, { partial: true, partialSince: payload.partialSince || 0 });
+  for (const field of ['attempts', 'tries', 'checkedAt']) {
+    if (Number.isFinite(payload[field])) entry[field] = payload[field];
+  }
   return entry;
 }
 

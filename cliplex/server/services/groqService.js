@@ -417,6 +417,34 @@ Write every form in lowercase, in standard orthography, exactly as it would appe
 }
 
 /**
+ * Consultas de YouTube para encontrar videos en los que se DICE la palabra (sin validar; ver
+ * searchPhrases.js).
+ */
+export function generateSearchPhrases({ word, lang, count }) {
+  const languageName = LANGUAGE_NAMES[lang] || lang;
+  return generateJson(
+    `You write YouTube search queries for a language-learning app. It needs videos in which native speakers SAY a given word, so it appears in the subtitles.
+Language: ${languageName}
+Word or expression: "${word}"
+
+Write ${count} queries in ${languageName}, 2 to 6 words each, alternating these two kinds:
+- A very common everyday expression containing the word (or, for verbs, a frequent conjugated form), exactly as people say it out loud.
+- A concrete topic or situation of vlogs, interviews, podcasts, tutorials or comedy sketches where people would almost certainly say the word.
+
+Rules:
+- Put the most productive queries first. Make them clearly different from each other and cover the common meanings of the word.
+- Avoid queries that would mostly return songs, brands, places or people named like the word, or videos without speech.
+- No quotes, hashtags, search operators or explanations${lang === 'pt' ? '. Use Brazilian Portuguese only' : ''}.`,
+    {
+      type: 'object',
+      properties: { queries: { type: 'array', items: { type: 'string' } } },
+      required: ['queries']
+    },
+    { temperature: 0.4, schemaName: 'search_phrases' }
+  );
+}
+
+/**
  * Contenido por defecto de la flashcard de una palabra: significado y frase de ejemplo,
  * ambos en el idioma de la palabra (nunca traducidos) y en tono cotidiano.
  * Los límites de longitud se aplican de nuevo en flashcardContent.js.

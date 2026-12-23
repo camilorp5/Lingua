@@ -11,6 +11,8 @@ import { t } from '../../i18n/index.js';
 // Margen para resaltar la línea un poco antes de que se escuche (el reloj del iframe llega con retraso).
 const LINE_LEAD_SEC = 0.2;
 const LINE_SYNC_INTERVAL_MS = 200;
+// Encuadre "Ancho": separación entre el borde inferior del video y el subtítulo.
+const SUBTITLE_GAP_PX = 8;
 // Encuadre "Alto": ampliación máxima del video 16:9. En reels altos se queda en este valor
 // (aspecto original); en reels bajos o anchos se usa la escala exacta que cubre el alto.
 const MAX_HEIGHT_FIT_SCALE = 1.85;
@@ -606,6 +608,10 @@ export default function ReelCard({
           hideKeyword={hideKeyword}
           lineTranslations={lineTranslation.translations}
           lineTranslationStatus={translateSubtitles && canTranslate ? lineTranslation.status : 'idle'}
+          // Ancho: justo debajo del video. Alto: abajo del todo, sobre el video.
+          topOffset={fitMode === 'width' && videoRect
+            ? (cardSize.height + videoRect.height) / 2 + SUBTITLE_GAP_PX
+            : undefined}
           onSeekLine={seekToLine}
           onWordTap={onWordTap}
         />

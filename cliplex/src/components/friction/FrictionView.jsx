@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import GameShell from './games/GameShell.jsx';
+import useGameHistory from '../../hooks/useGameHistory.js';
+import { isRecentlyPlayed } from '../../utils/games/gameHistory.js';
 import WordSearchGame from './games/WordSearchGame.jsx';
 import CrosswordGame from './games/CrosswordGame.jsx';
 import HangmanGame from './games/HangmanGame.jsx';
@@ -20,12 +23,13 @@ import { t, tk } from '../../i18n/index.js';
 // Juegos de Fricción. Todos usan las palabras de la bóveda del idioma (rojas y amarillas
 // primero) y obligan a PRODUCIR o RECUPERAR la palabra, no solo a reconocerla.
 // `min`: palabras aptas necesarias; `filter`: qué palabras sirven; `count`: cuántas se usan;
+// `reportsShown`: el juego avisa de qué palabras han salido (no usa todas las que recibe);
 // `needsClue`: el juego se basa en una pista de significado (se descartan palabras sin pista).
 const GAMES = [
   {
     id: 'story', icon: '📖', title: tk('Completa la historia'), skill: tk('Contexto · escritura'),
     description: tk('Historias cortas con tus palabras: escribe las que faltan.'),
-    min: 2, count: Infinity, filter: () => true, component: StoryGame
+    min: 2, count: Infinity, filter: () => true, reportsShown: true, component: StoryGame
   },
   {
     id: 'guess', icon: '🕵️', title: tk('Adivina la palabra'), skill: tk('Recuperación · escritura'),
@@ -45,7 +49,7 @@ const GAMES = [
   {
     id: 'crossword', icon: '✏️', title: tk('Crucigrama'), skill: tk('Escritura · memoria'),
     description: tk('Las pistas son los significados: escribe la palabra letra a letra.'),
-    min: 3, count: 12, filter: (item) => isSingleWord(item.word) && [...item.word].length >= 3, needsClue: true, component: CrosswordGame
+    min: 3, count: 12, filter: (item) => isSingleWord(item.word) && [...item.word].length >= 3, needsClue: true, reportsShown: true, component: CrosswordGame
   },
   {
     id: 'wordsearch', icon: '🔤', title: tk('Sopa de letras'), skill: tk('Reconocimiento · ortografía'),
@@ -81,9 +85,11 @@ const GAMES = [
 
 /**
  * Fricción: juegos para usar el vocabulario de verdad (y la práctica guiada de siempre).
- * `statuses`: colores de la evaluación semanal, para priorizar lo que más cuesta.
+ * `statuses`: colores de la evaluación semanal: lo que más cuesta vuelve antes.
+ * Las palabras rotan entre partidas y juegos (useGameHistory) para no repetir siempre las mismas.
  */
 export default function FrictionView({
+  profileId,
   vaultWords = [],
   lang,
   uiLang = 'es',
@@ -93,13 +99,33 @@ export default function FrictionView({
   onGameResult,
   onGoToVault
 }) {
-  const [activeGame, setActiveGame] = useState(null); // { id, entries, round }
-  // Cada partida nueva lleva otro número: el juego se monta de cero.
-  const [round, setRound] = useState(0);
+  const [activeGame, setActiveGame] = useState(null); // { id, lang, entries, skipped, round, ... }
+  // Cada partida nueva lleva otro número: el juego se monta de cero. Volver también lo cambia,
+  // para descartar una partida que aún se estuviera preparando.
+  const roundRef = useRef(0);
+  const recordedRoundRef = useRef(0);
+  const { getHistory, record } = useGameHistory(profileId);
   const [preparingId, setPreparingId] = useState(null);
-  const back = () => setActiveGame(null);
+  const back = () => {
+    roundRef.current += 1;
+    setPreparingId(null);
+    setActiveGame(null);
+  };
+  // Juegos con `reportsShown`: se apuntan las palabras (e historias) que han salido, una vez por partida.
+  const handleShown = useCallback((keys, storyIds) => {
+    if (!activeGame || recordedRoundRef.current === activeGame.round) return;
+    recordedRoundRef.current = activeGame.round;
+    record(activeGame.lang, [...keys, ...activeGame.skipped], storyIds);
+  }, [activeGame, record]);
 
   const game = GAMES.find((item) => item.id === activeGame?.id);
+  if (game && preparingId) {
+    return (
+      <GameShell icon={game.icon} title={t(game.title)} onBack={back}>
+        <p role="status" className="p-6 text-center text-sm text-slate-300">{t('Preparando pistas…')}</p>
+      </GameShell>
+    );
+  }
   if (game) {
     const Game = game.component;
     return (
@@ -109,7 +135,12 @@ export default function FrictionView({
         statuses={statuses}
         lang={lang}
         uiLang={uiLang}
+        recentKeys={activeGame.recentKeys}
+        recentStoryIds={activeGame.recentStoryIds}
+        onShown={game.reportsShown ? handleShown : undefined}
         onBack={back}
+        // «Nueva» y «Jugar otra vez»: otra partida con otras palabras.
+        onNewGame={() => start(game)}
         onResult={(key, correct) => onGameResult?.(key, correct, game.id)}
         onPlayWord={onPlayWordAudio}
         onPlaySentence={onPlaySentenceAudio}
@@ -119,26 +150,40 @@ export default function FrictionView({
 
   // Palabras de la partida. En los juegos de pista, las palabras sin significado ni ejemplo
   // se completan con las pistas de IA; las que siguen sin pista útil se cambian por otras.
-  async function prepareEntries(item) {
-    const ordered = pickGameEntries(vaultWords, { count: Infinity, statuses, filter: item.filter, uiLang });
+  // `skipped`: palabras descartadas por no tener pista; también rotan, para no reintentarlas siempre.
+  async function prepareEntries(item, history) {
+    const ordered = pickGameEntries(vaultWords, { count: Infinity, statuses, history, filter: item.filter, uiLang });
     const chosen = ordered.slice(0, item.count);
-    if (!item.needsClue) return chosen;
+    if (!item.needsClue) return { entries: chosen, skipped: [] };
     const enriched = await enrichEntriesWithClues(chosen, { lang, fetchClues: fetchWordClues });
     const withClue = enriched.filter(hasClue);
     const spare = ordered.slice(item.count).filter(hasClue);
     const result = [...withClue, ...spare].slice(0, item.count);
-    return result.length >= item.min ? result : enriched;
+    if (result.length < item.min) return { entries: enriched, skipped: [] };
+    return { entries: result, skipped: enriched.filter((entry) => !hasClue(entry)).map((entry) => entry.key) };
   }
 
   async function start(item) {
     if (preparingId) return;
     setPreparingId(item.id);
+    roundRef.current += 1;
+    const round = roundRef.current;
+    const history = getHistory(lang);
     try {
-      const entries = await prepareEntries(item);
-      setRound((value) => value + 1);
-      setActiveGame({ id: item.id, entries, round: round + 1 });
+      const { entries, skipped } = await prepareEntries(item, history);
+      if (roundRef.current !== round) return;
+      if (!item.reportsShown) record(lang, [...entries.map((entry) => entry.key), ...skipped]);
+      setActiveGame({
+        id: item.id,
+        lang,
+        entries,
+        skipped,
+        round,
+        recentKeys: entries.filter((entry) => isRecentlyPlayed(history, entry.key)).map((entry) => entry.key),
+        recentStoryIds: history.stories
+      });
     } finally {
-      setPreparingId(null);
+      if (roundRef.current === round) setPreparingId(null);
     }
   }
 
@@ -147,7 +192,7 @@ export default function FrictionView({
       <header className="rounded-2xl border border-amber-500/20 bg-gradient-to-r from-amber-500/10 via-purple-500/10 to-indigo-500/10 p-4">
         <h2 className="text-lg font-black text-white">⚡ {t('Fricción')}</h2>
         <p className="mt-1 text-xs text-slate-300">
-          {t('Juega con tus palabras. Aquí no basta con reconocerlas: hay que recordarlas, escribirlas y usarlas. Las que más te cuestan salen primero.')}
+          {t('Juega con tus palabras. Aquí no basta con reconocerlas: hay que recordarlas, escribirlas y usarlas. Van rotando para que siempre veas distintas, y las que más te cuestan vuelven antes.')}
         </p>
       </header>
 

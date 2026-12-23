@@ -7,8 +7,8 @@ import { t } from '../../../i18n/index.js';
 const ROUNDS = 5;
 
 /** Ahorcado: adivinar la palabra letra a letra con su significado como pista. */
-export default function HangmanGame({ entries, lang, onResult, onBack, onPlayWord }) {
-  const [seed, setSeed] = useState(() => Date.now());
+export default function HangmanGame({ entries, lang, onResult, onBack, onNewGame, onPlayWord }) {
+  const [seed] = useState(() => Date.now());
   const words = useMemo(() => entries.slice(0, ROUNDS), [entries]);
   const [round, setRound] = useState(0);
   const [guessed, setGuessed] = useState([]);
@@ -20,13 +20,6 @@ export default function HangmanGame({ entries, lang, onResult, onBack, onPlayWor
     [entry, lang, round, seed]
   );
   const finished = round >= words.length;
-
-  function restart() {
-    setSeed((value) => value + 7919);
-    setRound(0);
-    setGuessed([]);
-    setScore(0);
-  }
 
   function guess(letter) {
     if (!state || state.won || state.lost || guessed.includes(letter)) return;
@@ -46,9 +39,9 @@ export default function HangmanGame({ entries, lang, onResult, onBack, onPlayWor
   }
 
   return (
-    <GameShell icon="🪢" title={t('Ahorcado')} subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total}', { n: round + 1, total: words.length })} onBack={onBack} onRestart={restart}>
+    <GameShell icon="🪢" title={t('Ahorcado')} subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total}', { n: round + 1, total: words.length })} onBack={onBack} onRestart={onNewGame}>
       {finished ? (
-        <GameOver title={t('{score} de {total} adivinadas', { score, total: words.length })} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('{score} de {total} adivinadas', { score, total: words.length })} onRestart={onNewGame} onBack={onBack} />
       ) : (
         <>
           <section className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4 text-center">

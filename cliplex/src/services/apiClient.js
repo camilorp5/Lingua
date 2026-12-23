@@ -350,11 +350,11 @@ export async function fetchFlashcardContent({ word, lang, signal }) {
  * Historias para "Completa la historia". Devuelve { stories, pendingWords }: `pendingWords` son
  * palabras de la bóveda que todavía no tienen historia y el servidor está escribiendo.
  */
-export async function fetchStories({ lang, words, priorityWords = [], newWords = [], signal }) {
+export async function fetchStories({ lang, words, priorityWords = [], newWords = [], recentWords = [], recentStoryIds = [], signal }) {
   const res = await fetch(`${API_BASE_URL}/api/stories`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ lang, words, priorityWords, newWords }),
+    body: JSON.stringify({ lang, words, priorityWords, newWords, recentWords, recentStoryIds }),
     signal
   });
   const data = await res.json().catch(() => null);

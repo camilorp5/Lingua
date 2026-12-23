@@ -27,7 +27,7 @@ function sameSentence(left, right) {
  * Tu frase: escribe (o dicta) una frase completa con la palabra. La IA dice si es correcta, si
  * suena natural y cómo lo diría un nativo; se puede escuchar cada versión.
  */
-export default function SentenceWriteGame({ entries, lang, uiLang = 'es', onResult, onBack, onPlaySentence, onPlayWord }) {
+export default function SentenceWriteGame({ entries, lang, uiLang = 'es', onResult, onBack, onNewGame, onPlaySentence, onPlayWord }) {
   const rounds = useMemo(() => entries.slice(0, ROUNDS), [entries]);
   const [round, setRound] = useState(0);
   const [sentence, setSentence] = useState('');
@@ -107,23 +107,13 @@ export default function SentenceWriteGame({ entries, lang, uiLang = 'es', onResu
     setShowMeaning(false);
   }
 
-  function restart() {
-    setRound(0);
-    setSentence('');
-    setReview(null);
-    setStatus('idle');
-    setError('');
-    setShowMeaning(false);
-    setGood(0);
-  }
-
   const verdict = review ? VERDICTS[review.verdict] || VERDICTS.understandable : null;
   const corrected = review && !sameSentence(review.corrected, sentence) ? review.corrected : '';
 
   return (
-    <GameShell icon="✍️" title={t('Tu frase')} subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total}', { n: round + 1, total: rounds.length })} onBack={onBack} onRestart={restart}>
+    <GameShell icon="✍️" title={t('Tu frase')} subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total}', { n: round + 1, total: rounds.length })} onBack={onBack} onRestart={onNewGame}>
       {finished ? (
-        <GameOver title={t('{score} de {total} frases bien usadas', { score: good, total: rounds.length })} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('{score} de {total} frases bien usadas', { score: good, total: rounds.length })} onRestart={onNewGame} onBack={onBack} />
       ) : (
         <section className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
           <div className="flex items-center gap-2">

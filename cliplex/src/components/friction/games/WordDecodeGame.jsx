@@ -34,7 +34,7 @@ const MARK_LABELS = {
  * letra de la palabra en otra posición. La pista es su significado: así no es solo lógica,
  * hay que recordar qué palabra de la bóveda expresa esa idea.
  */
-export default function WordDecodeGame({ entries, lang, onResult, onBack, onPlayWord }) {
+export default function WordDecodeGame({ entries, lang, onResult, onBack, onNewGame, onPlayWord }) {
   const words = useMemo(() => entries.slice(0, ROUNDS), [entries]);
   const [round, setRound] = useState(0);
   const [attempts, setAttempts] = useState([]); // { cells, marks }
@@ -50,14 +50,6 @@ export default function WordDecodeGame({ entries, lang, onResult, onBack, onPlay
   const lost = !won && attempts.length >= DECODE_MAX_ATTEMPTS;
   const playing = Boolean(entry) && !won && !lost;
   const finished = round >= words.length;
-
-  function restart() {
-    setRound(0);
-    setAttempts([]);
-    setCurrent([]);
-    setMessage('');
-    setScore(0);
-  }
 
   function type(letter) {
     if (!playing || current.length >= target.length) return;
@@ -129,10 +121,10 @@ export default function WordDecodeGame({ entries, lang, onResult, onBack, onPlay
       title={t('Descifra la palabra')}
       subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total}', { n: round + 1, total: words.length })}
       onBack={onBack}
-      onRestart={restart}
+      onRestart={onNewGame}
     >
       {finished ? (
-        <GameOver title={t('{score} de {total} adivinadas', { score, total: words.length })} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('{score} de {total} adivinadas', { score, total: words.length })} onRestart={onNewGame} onBack={onBack} />
       ) : (
         <>
           <section className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">

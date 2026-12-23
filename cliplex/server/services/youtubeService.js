@@ -24,6 +24,7 @@ import {
   needsChannelCountry
 } from './languagePolicy.js';
 import { getWordVariants } from './wordVariants.js';
+import { getSearchPhrases, PHRASES_PER_ROUND } from './searchPhrases.js';
 import { getQdrantConfig, getVideoPointId as getTranscriptPointId, qdrantRequest } from './qdrantClient.js';
 import { getBannedVideoIds, withoutBannedClips } from './bannedVideos.js';
 import { getChannelLibrary } from './channelLibrary.js';
@@ -877,7 +878,13 @@ function filterEligibleCandidates(candidates, videoDetails, lang, word, source, 
   return { eligible, languageMismatchCount };
 }
 
-async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatcher(word), bannedIds = new Set(), { limit = CLIP_RESULT_LIMIT } = {}) {
+/**
+ * Busca en YouTube. `round`: 0 = búsquedas básicas + primeras frases en contexto; 1 = solo las demás
+ * frases; 2 o más = básicas otra vez (videos nuevos). Devuelve { clips, extraClips, incomplete }:
+ * `incomplete` si algún fallo (429, cuota, subtítulos) dejó la búsqueda a medias; los errores que
+ * lanza llevan la misma marca.
+ */
+async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatcher(word), bannedIds = new Set(), { limit = CLIP_RESULT_LIMIT, round = 0 } = {}) {
   const apiKey = process.env.YOUTUBE_API_KEY;
   if (!apiKey) {
     const error = new Error('Falta YOUTUBE_API_KEY en cliplex/.env.');
@@ -885,12 +892,19 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
     throw error;
   }
 
+  // YouTube está limitando los subtítulos: buscar ahora gastaría cuota sin poder leer los videos
+  // (los que ya están en Qdrant se han revisado antes).
+  const circuitOpenError = getCircuitOpenError();
+  if (circuitOpenError) throw circuitOpenError;
+
   const relevanceLanguage = lang.trim().replace(/_/g, '-').split('-')[0];
   // Portugués: resultados de Brasil (regionCode=BR).
   const regionCode = getSearchRegionCode(relevanceLanguage);
   const regionParams = regionCode ? { regionCode } : {};
   console.info(`[Diagnóstico búsqueda] inicio palabra="${word}" idiomaObjetivo=${relevanceLanguage} región=${regionCode || '-'}.`);
-  const searchData = await fetchYouTubeJson(
+  const runBase = round !== 1;
+  // Ronda 1: se saltan las búsquedas básicas (ya hechas hace poco) y se va directo a otras frases.
+  const searchData = !runBase ? { items: [] } : await fetchYouTubeJson(
     'https://www.googleapis.com/youtube/v3/search',
     {
       part: 'snippet',
@@ -933,7 +947,7 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
     maxResults: String(SEARCH_RESULT_LIMIT),
     q: word
   };
-  if (eligibleCandidates.length < limit) {
+  if (runBase && eligibleCandidates.length < limit) {
     console.info(`[YouTube API] "${word}": solo ${eligibleCandidates.length} candidatos aptos; amplío pool sin filtro de captions para incluir videos con subtítulos automáticos.`);
     const expandedSearch = await fetchYouTubeJson(
       'https://www.googleapis.com/youtube/v3/search',
@@ -966,13 +980,6 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
   }
 
   console.info(`[YouTube API] "${word}": pool final de ${candidates.length}; ${eligibleCandidates.length} videos aptos tras filtrar idioma.`);
-  // Sin candidatos para la palabra exacta aún se puede intentar con sus variantes.
-  if (eligibleCandidates.length === 0 && !matcher.variants.length) {
-    const error = new Error(`YouTube no encontró videos con subtítulos compatibles en ${relevanceLanguage} para "${word}".`);
-    error.status = 404;
-    throw error;
-  }
-
   const matchedClips = [];
   // Otros momentos de los videos aprobados (de la transcripción ya descargada).
   const extraClips = [];
@@ -983,7 +990,8 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
   let skippedAtLimitCount = 0;
   let rateLimited = false;
   let variantCandidateCount = 0;
-  const qdrantConfig = eligibleCandidates.length > 0 || matcher.variants.length ? getQdrantConfig() : null;
+  let searchFailed = false;
+  const qdrantConfig = getQdrantConfig();
   let qdrantAvailable = Boolean(qdrantConfig);
   if (qdrantConfig) {
     try {
@@ -1115,77 +1123,61 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
 
   await processCandidates(eligibleCandidates);
 
-  // Búsqueda complementaria: si la palabra exacta dio pocos clips y es un verbo/adjetivo con
-  // variantes, una sola búsqueda extra con el operador OR de YouTube (forma1|forma2|forma3).
-  if (!rateLimited && matcher.variants.length && matchedClips.length < limit) {
-    const variantQuery = matcher.variants.join('|');
-    console.info(`[YouTube API] "${word}": ${matchedClips.length} clips; busco variantes "${variantQuery}".`);
+  // Búsqueda extra (100 unidades de cuota): procesa solo los videos que aún no habían salido y
+  // devuelve cuántos eran. Si falla, la búsqueda sigue con lo demás.
+  async function searchMore(params, source) {
+    console.info(`[YouTube API] "${word}": ${matchedClips.length}/${limit} clips; ${source}${params.q === word ? '' : ` "${params.q}"`}.`);
     try {
-      const variantSearch = await fetchYouTubeJson(
-        'https://www.googleapis.com/youtube/v3/search',
-        {
-          part: 'snippet',
-          type: 'video',
-          relevanceLanguage,
-          ...regionParams,
-          maxResults: String(SEARCH_RESULT_LIMIT),
-          q: variantQuery
-        },
-        apiKey
-      );
-      const variantCandidates = (Array.isArray(variantSearch.items) ? variantSearch.items : [])
+      const data = await fetchYouTubeJson('https://www.googleapis.com/youtube/v3/search', params, apiKey);
+      const fresh = (Array.isArray(data.items) ? data.items : [])
         .filter((item) => item.id?.videoId && !seenCandidateIds.has(item.id.videoId));
-      variantCandidates.forEach((item) => seenCandidateIds.add(item.id.videoId));
-      variantCandidateCount = variantCandidates.length;
-      if (variantCandidates.length) {
-        candidates = [...candidates, ...variantCandidates];
-        const variantFilter = await selectEligibleCandidates(
-          variantCandidates,
-          apiKey,
-          relevanceLanguage,
-          word,
-          'búsqueda de variantes',
-          bannedIds
-        );
-        languageMismatchCount += variantFilter.languageMismatchCount;
-        eligibleCandidates.push(...variantFilter.eligible);
-        await processCandidates(variantFilter.eligible);
+      fresh.forEach((item) => seenCandidateIds.add(item.id.videoId));
+      if (fresh.length) {
+        candidates = [...candidates, ...fresh];
+        const filter = await selectEligibleCandidates(fresh, apiKey, relevanceLanguage, word, source, bannedIds);
+        languageMismatchCount += filter.languageMismatchCount;
+        eligibleCandidates.push(...filter.eligible);
+        await processCandidates(filter.eligible);
       }
+      return fresh.length;
     } catch (error) {
-      console.warn(`[YouTube API] "${word}": falló la búsqueda de variantes (${error.message}).`);
+      searchFailed = true;
+      console.warn(`[YouTube API] "${word}": falló ${source} (${error.message}).`);
+      return 0;
+    }
+  }
+  const needsMore = () => !rateLimited && !searchFailed && matchedClips.length < limit;
+
+  // Variantes: una sola búsqueda con el operador OR de YouTube (forma1|forma2|forma3).
+  if (runBase && matcher.variants.length && needsMore()) {
+    variantCandidateCount = await searchMore({ ...expandedSearchParams, q: matcher.variants.join('|') }, 'búsqueda de variantes');
+  }
+
+  // La palabra en contexto: expresiones y situaciones en las que se dice (ver searchPhrases.js).
+  let phraseCandidateCount = 0;
+  if (round < 2 && needsMore()) {
+    const { phrases, failed } = await getSearchPhrases(word, relevanceLanguage);
+    if (failed) searchFailed = true;
+    for (const phrase of phrases.slice(round * PHRASES_PER_ROUND, (round + 1) * PHRASES_PER_ROUND)) {
+      if (!needsMore()) break;
+      phraseCandidateCount += await searchMore({ ...expandedSearchParams, q: phrase }, 'búsqueda en contexto');
     }
   }
 
-  // Segunda página de la búsqueda amplia: solo si aún faltan clips (100 unidades de cuota más).
+  // Segunda página de la búsqueda amplia: solo si aún faltan clips.
   let secondPageCandidateCount = 0;
-  if (!rateLimited && expandedNextPageToken && matchedClips.length < limit) {
-    console.info(`[YouTube API] "${word}": ${matchedClips.length}/${limit} clips; pido la segunda página de la búsqueda amplia.`);
-    try {
-      const pageSearch = await fetchYouTubeJson(
-        'https://www.googleapis.com/youtube/v3/search',
-        { ...expandedSearchParams, pageToken: expandedNextPageToken },
-        apiKey
-      );
-      const pageCandidates = (Array.isArray(pageSearch.items) ? pageSearch.items : [])
-        .filter((item) => item.id?.videoId && !seenCandidateIds.has(item.id.videoId));
-      pageCandidates.forEach((item) => seenCandidateIds.add(item.id.videoId));
-      secondPageCandidateCount = pageCandidates.length;
-      if (pageCandidates.length) {
-        candidates = [...candidates, ...pageCandidates];
-        const pageFilter = await selectEligibleCandidates(pageCandidates, apiKey, relevanceLanguage, word, 'segunda página', bannedIds);
-        languageMismatchCount += pageFilter.languageMismatchCount;
-        eligibleCandidates.push(...pageFilter.eligible);
-        await processCandidates(pageFilter.eligible);
-      }
-    } catch (error) {
-      console.warn(`[YouTube API] "${word}": falló la segunda página (${error.message}).`);
-    }
+  if (expandedNextPageToken && needsMore()) {
+    secondPageCandidateCount = await searchMore({ ...expandedSearchParams, pageToken: expandedNextPageToken }, 'segunda página');
   }
+
+  // A medias: YouTube limitó los subtítulos, falló una búsqueda o no se pudo leer la mitad de los videos.
+  const incomplete = matchedClips.length < limit
+    && (rateLimited || searchFailed || (transcriptAttempts >= 3 && transcriptFailures * 2 >= transcriptAttempts));
 
   console.info(
     `[Diagnóstico búsqueda] fin palabra="${word}" idioma=${relevanceLanguage} `
     + `poolInicial=${initialCandidateCount} poolAmpliado=${expandedCandidateCount} segundaPágina=${secondPageCandidateCount} `
-    + `nuevosIDsÚnicos=${expandedUniqueCandidateCount} candidatosVariantes=${variantCandidateCount} `
+    + `nuevosIDsÚnicos=${expandedUniqueCandidateCount} candidatosVariantes=${variantCandidateCount} candidatosFrases=${phraseCandidateCount} `
     + `IDsÚnicos=${seenCandidateIds.size} `
     + `candidatosAptos=${eligibleCandidates.length} `
     + `idiomaRechazado=${languageMismatchCount} transcripciones=${transcriptSuccesses} `
@@ -1210,12 +1202,13 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
 
     const error = new Error(`No se encontraron videos en ${lang} con subtítulos que contengan "${word}".`);
     error.status = 404;
+    error.incomplete = incomplete;
     throw error;
   }
 
   // (Antes, si fallaban subtítulos, aquí se volvía a recorrer Qdrant; ahora Qdrant se consulta
   // antes, en findAdditionalClipsForWord.)
-  return { clips: prioritizeExactMatches(matchedClips), extraClips: prioritizeExactMatches(extraClips) };
+  return { clips: prioritizeExactMatches(matchedClips), extraClips: prioritizeExactMatches(extraClips), incomplete };
 }
 
 /** Transcripción de un video (youtube-transcript y luego yt-dlp), para `npm run cache-channels`. */
@@ -1280,20 +1273,26 @@ async function findChannelClipsForWord(word, lang, matcher, bannedIds) {
 
 // `allowLiveSearch`: función que decide, justo antes de ir a YouTube, si se permite (límite de
 // búsquedas por IP). Sin ella siempre se permite.
-export function findClipsForWord(word, lang = 'en', options = {}) {
+export async function findClipsForWord(word, lang = 'en', options = {}) {
+  return (await searchClipsForWord(word, lang, options)).clips;
+}
+
+/** Como findClipsForWord, pero devuelve { clips, incomplete } (ver findAdditionalClipsForWord). */
+export function searchClipsForWord(word, lang = 'en', options = {}) {
   return withDefaultOrigin(() => findClipsForWordInContext(word, lang, options));
 }
 
 async function findClipsForWordInContext(word, lang, { allowLiveSearch = true } = {}) {
-  const clips = withoutBannedClips(await findClipsExcludingBanned(word, lang, allowLiveSearch), await getBannedVideoIds());
-  return withoutBlockedChannelClips(clips, await getBlockedChannels());
+  const found = await findClipsExcludingBanned(word, lang, allowLiveSearch);
+  const clips = withoutBannedClips(found.clips, await getBannedVideoIds());
+  return { clips: withoutBlockedChannelClips(clips, await getBlockedChannels()), incomplete: found.incomplete };
 }
 
 // Si no se puede leer la lista de prohibidos, la búsqueda falla: nunca se arriesga a traerlos.
 // Combina todas las fuentes hasta CLIP_RESULT_LIMIT (antes, si la palabra salía en un canal
 // preferido, solo se devolvían esos clips aunque fueran 1 o 2).
 async function findClipsExcludingBanned(word, lang, allowLiveSearch = true) {
-  const { added, sources, liveError } = await findAdditionalClipsForWord(word, lang, [], {
+  const { added, sources, liveError, incomplete } = await findAdditionalClipsForWord(word, lang, [], {
     limit: CLIP_RESULT_LIMIT,
     youtube: allowLiveSearch
   });
@@ -1307,7 +1306,7 @@ async function findClipsExcludingBanned(word, lang, allowLiveSearch = true) {
     error.status = 404;
     throw error;
   }
-  return prioritizeExactMatches(added);
+  return { clips: prioritizeExactMatches(added), incomplete };
 }
 
 /**
@@ -1321,14 +1320,17 @@ async function findClipsExcludingBanned(word, lang, allowLiveSearch = true) {
  *      guardar el paso 3), hasta MAX_CLIPS_PER_SEARCH_VIDEO por video.
  * Nunca devuelve videos prohibidos ni de canales vetados.
  *
- * Devuelve { kept, added, sources, errors, liveError }: `kept` son los clips existentes
+ * `round`: qué consultas de YouTube se prueban (ver findLiveClipsForWord).
+ *
+ * Devuelve { kept, added, sources, errors, liveError, incomplete }: `incomplete` si faltan clips y
+ * algo falló por el camino (merece otro intento pronto); `kept` son los clips existentes
  * válidos, `added` los nuevos en orden de prioridad y `liveError` el error de YouTube, si lo hubo.
  */
 export function findAdditionalClipsForWord(word, lang, existingClips = [], options = {}) {
   return withDefaultOrigin(() => findAdditionalClipsInContext(word, lang, existingClips, options));
 }
 
-async function findAdditionalClipsInContext(word, lang, existingClips, { limit = CLIP_RESULT_LIMIT, youtube = true } = {}) {
+async function findAdditionalClipsInContext(word, lang, existingClips, { limit = CLIP_RESULT_LIMIT, youtube = true, round = 0 } = {}) {
   const [bannedVideoIds, blockedChannels] = await Promise.all([getBannedVideoIds(), getBlockedChannels()]);
   const isExcluded = (clip) => bannedVideoIds.has(clip.videoId) || isChannelBlocked(clip, blockedChannels);
   const kept = existingClips.filter((clip) => clip?.videoId && !isExcluded(clip));
@@ -1337,7 +1339,8 @@ async function findAdditionalClipsInContext(word, lang, existingClips, { limit =
   const sources = { channels: 0, qdrant: 0, youtube: 0, extra: 0 };
   const errors = [];
   let liveError = null;
-  const done = () => ({ kept, added, sources, errors, liveError });
+  let incomplete = false;
+  const done = () => ({ kept, added, sources, errors, liveError, incomplete: incomplete && taken.length < limit });
   if (taken.length >= limit) return done();
 
   const accept = (clips, source, { maxPerVideo = Infinity } = {}) => {
@@ -1351,7 +1354,8 @@ async function findAdditionalClipsInContext(word, lang, existingClips, { limit =
     }
   };
 
-  const { variants } = await getWordVariants(word, lang);
+  const { variants, source: variantsSource } = await getWordVariants(word, lang);
+  if (variantsSource === 'rate-limited' || variantsSource === 'error') incomplete = true;
   const matcher = createWordMatcher(word, variants);
   const bannedIds = {
     has: (videoId) => bannedVideoIds.has(videoId),
@@ -1381,11 +1385,13 @@ async function findAdditionalClipsInContext(word, lang, existingClips, { limit =
   // `youtube` puede ser una función: se consulta solo si de verdad hace falta ir a YouTube.
   if (taken.length < limit && (typeof youtube === 'function' ? youtube() : youtube)) {
     try {
-      const live = await findLiveClipsForWord(word, lang, matcher, withoutTaken(takenVideoIds()), { limit: limit - taken.length });
+      const live = await findLiveClipsForWord(word, lang, matcher, withoutTaken(takenVideoIds()), { limit: limit - taken.length, round });
+      if (live.incomplete) incomplete = true;
       accept(live.clips, 'youtube');
       extraClips.push(...live.extraClips);
     } catch (error) {
       liveError = error;
+      if (error.status !== 404 || error.incomplete) incomplete = true;
       errors.push(`YouTube: ${error.message}`);
     }
   }

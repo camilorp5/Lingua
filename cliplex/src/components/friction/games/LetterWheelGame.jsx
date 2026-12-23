@@ -14,8 +14,8 @@ const TAP_HIT_RADIUS = 10;
  * Une las letras: las letras de la palabra (y alguna de más) en un círculo. Se forma la palabra
  * deslizando el dedo de letra en letra (o tocándolas una a una); volver a la anterior deshace.
  */
-export default function LetterWheelGame({ entries, lang, onResult, onBack, onPlayWord }) {
-  const [seed, setSeed] = useState(() => Date.now());
+export default function LetterWheelGame({ entries, lang, onResult, onBack, onNewGame, onPlayWord }) {
+  const [seed] = useState(() => Date.now());
   const rounds = useMemo(() => entries.slice(0, ROUNDS), [entries]);
   const [round, setRound] = useState(0);
   const [path, setPath] = useState([]);
@@ -119,24 +119,15 @@ export default function LetterWheelGame({ entries, lang, onResult, onBack, onPla
     setFeedback(null);
   }
 
-  function restart() {
-    setSeed((value) => value + 7919);
-    setRound(0);
-    updatePath([]);
-    setAttempts(0);
-    setFeedback(null);
-    setSolved(0);
-  }
-
   const builtLetters = path.map((id) => tiles.find((tile) => tile.id === id)?.letter);
   const slotLetters = done ? target : builtLetters;
   const linePoints = path.map((id) => positions[tiles.findIndex((tile) => tile.id === id)]);
   if (pointer && linePoints.length) linePoints.push(pointer);
 
   return (
-    <GameShell icon="🔗" title={t('Une las letras')} subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total}', { n: round + 1, total: rounds.length })} onBack={onBack} onRestart={restart}>
+    <GameShell icon="🔗" title={t('Une las letras')} subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total}', { n: round + 1, total: rounds.length })} onBack={onBack} onRestart={onNewGame}>
       {finished ? (
-        <GameOver title={t('{score} de {total} palabras', { score: solved, total: rounds.length })} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('{score} de {total} palabras', { score: solved, total: rounds.length })} onRestart={onNewGame} onBack={onBack} />
       ) : (
         <section className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
           {clue && <p className="w-full text-sm text-slate-200"><span className="text-[10px] font-black uppercase tracking-wide text-indigo-300">{t('Pista')} · </span>{clue}</p>}

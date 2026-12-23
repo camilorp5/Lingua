@@ -2,7 +2,9 @@ import 'dotenv/config';
 import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
-import { findClipsForWord, listCachedWordCounts } from './services/youtubeService.js';
+import { createClipImprover } from './services/clipImprover.js';
+import { hasBackgroundYouTubeQuota } from './security/youtubeQuota.js';
+import { findAdditionalClipsForWord, listCachedWordCounts, searchClipsForWord } from './services/youtubeService.js';
 import { banVideos, getBannedVideoIds } from './services/bannedVideos.js';
 import { reportSubtitles } from './services/subtitleReports.js';
 import { CLIPS_PER_WORD } from './services/clipTopUp.js';
@@ -23,7 +25,9 @@ import {
 } from './services/pronunciationAudio.js';
 import {
   createNotFoundEntry,
+  PARTIAL_RETRY_MS,
   createPartialEntry,
+  createSearchEntry,
   getCachedSearchClips,
   getSearchCacheKey,
   getSearchEntries,
@@ -33,7 +37,6 @@ import {
   normalizeSearchWord,
   purgeSearchCacheForLanguage,
   purgeSearchCacheForWord,
-  shouldCompletePartial,
   topUpCachedSearch
 } from './cache/searchCache.js';
 import {
@@ -163,28 +166,24 @@ function createLiveSearchAllowance(clientKey, onDenied) {
   };
 }
 
-// Completa en segundo plano un resultado parcial (como mucho una vez cada PARTIAL_RETRY_MS y
-// solo si queda saldo de búsquedas nuevas). La respuesta al usuario no espera por esto.
-const completingSearches = new Set();
-function completePartialSearchInBackground(req, word, targetLang, cacheKey, entry) {
-  if (!shouldCompletePartial(entry) || completingSearches.has(cacheKey)) return;
-  completingSearches.add(cacheKey);
+// Palabras incompletas o con pocos videos: se mejoran en segundo plano (clipImprover.js). Gasta del
+// cupo de búsquedas nuevas del cliente y solo una parte de la cuota diaria de YouTube.
+const clipImprover = createClipImprover({
+  readEntry: getSearchEntry,
+  saveEntry: saveSearchEntry,
+  search: findAdditionalClipsForWord,
+  getIsExcluded: async () => {
+    const [banned, blockedChannels] = await Promise.all([getBannedVideoIds(), getBlockedChannels()]);
+    return (clip) => banned.has(clip.videoId) || isChannelBlocked(clip, blockedChannels);
+  }
+});
+
+function improveInBackground(req, items) {
   const clientKey = getClientKey(req);
   const cliente = sanitizeClientOrigin(req.get('x-lingua-origin'));
-  runWithOrigin({ origen: 'fondo:completar-parcial', cliente, motivo: 'parcial' }, async () => {
-    let denied = false;
-    try {
-      const clips = await findClipsForWord(word, targetLang, {
-        allowLiveSearch: createLiveSearchAllowance(clientKey, () => { denied = true; })
-      });
-      // Si vuelve a faltar YouTube, sigue parcial (con nueva fecha): otro intento más tarde.
-      await saveSearchEntry(cacheKey, denied ? createPartialEntry(clips) : { status: 200, body: clips });
-      console.log(`[Server] Parcial de "${word}" ${denied ? 'sigue incompleto' : 'completado'}: ${clips.length} clips.`);
-    } catch (error) {
-      console.warn(`[Server] No se pudo completar el parcial de "${word}": ${error.message}`);
-    } finally {
-      completingSearches.delete(cacheKey);
-    }
+  clipImprover.enqueue(items, {
+    allowYouTube: () => hasBackgroundYouTubeQuota() && rateLimits.newSearches.consume(clientKey).allowed,
+    run: (task) => runWithOrigin({ origen: 'fondo:mejorar-palabra', cliente, motivo: 'pocos-videos' }, task)
   });
 }
 
@@ -224,14 +223,16 @@ app.get('/api/clips', async (req, res) => {
       await saveSearchEntry(cacheKey, cachedResponse);
     }
     if (cachedResponse) {
-      completePartialSearchInBackground(req, word.trim(), targetLang, cacheKey, cachedResponse);
       const filtered = filterBlockedResponse(cachedResponse, blockedIds, word.trim(), blockedChannels);
+      improveInBackground(req, [{
+        key: cacheKey, word: word.trim(), lang: targetLang, entry: cachedResponse, visible: filtered.status === 200 ? filtered.body.length : 0
+      }]);
       return res.status(filtered.status).json(filtered.body);
     }
 
     // Sin búsqueda guardada (nunca buscada, o su "sin videos" caducó): se busca de cero.
     setOriginReason('sin-entrada');
-    const clips = await findClipsForWord(word.trim(), targetLang, {
+    const { clips, incomplete } = await searchClipsForWord(word.trim(), targetLang, {
       allowLiveSearch: createLiveSearchAllowance(getClientKey(req), (allowance) => { liveSearchDenied = allowance; })
     });
     if (liveSearchDenied) {
@@ -244,7 +245,8 @@ app.get('/api/clips', async (req, res) => {
       return res.status(partial.status).json(partial.body);
     }
     console.log(`[Server] Clips encontrados para "${word}": ${clips.length}`);
-    const response = { status: 200, body: clips };
+    // Si YouTube falló a medias queda como parcial: se completará solo más tarde.
+    const response = createSearchEntry(clips, { incomplete });
     // Disco + Qdrant: la próxima vez (aunque haya un deploy por medio) sale al instante.
     await saveSearchEntry(cacheKey, response);
     const filtered = filterBlockedResponse(response, blockedIds, word.trim(), blockedChannels);
@@ -257,7 +259,7 @@ app.get('/api/clips', async (req, res) => {
 
     // "Sin videos": se recuerda unos días (disco + Qdrant), así sobrevive a los reinicios.
     if (status === 404) {
-      await saveSearchEntry(cacheKey, createNotFoundEntry(body.error));
+      await saveSearchEntry(cacheKey, createNotFoundEntry(body.error, err.incomplete ? { ttlMs: PARTIAL_RETRY_MS } : {}));
     }
 
     return res.status(status).json(body);
@@ -290,6 +292,7 @@ app.post('/api/clips/batch', async (req, res) => {
     ]);
     const clips = {};
     const missing = [];
+    const stored = [];
     for (const [normalized, original] of valid) {
       const entry = entries.get(getSearchCacheKey(targetLang, normalized));
       // Los 404 guardados también se resuelven aquí (no hace falta volver a pedirlos).
@@ -301,7 +304,11 @@ app.post('/api/clips/batch', async (req, res) => {
       (await getBlockedVideoIds(profileId, targetLang, normalized)).forEach((videoId) => excluded.add(videoId));
       const filtered = filterBlockedResponse(entry, excluded, original, blockedChannels);
       clips[original] = filtered.status === 200 ? filtered.body : [];
+      stored.push({
+        key: getSearchCacheKey(targetLang, normalized), word: original, lang: targetLang, entry, visible: clips[original].length
+      });
     }
+    improveInBackground(req, stored);
     return res.json({ lang: targetLang, clips, missing });
   } catch (err) {
     console.error('[Server] Error en /api/clips/batch:', err);
@@ -801,6 +808,7 @@ app.post('/api/review-sentence', async (req, res) => {
 // (primero las nuevas) y, para las palabras que aún no salen en ninguna historia, alguna nueva
 // generada con Groq (cuenta para el límite de Groq).
 const MAX_STORY_VAULT_WORDS = 300;
+const MAX_RECENT_STORIES = 200;
 app.post('/api/stories', async (req, res) => {
   const lang = resolveAppLanguage(req.body?.lang ?? '');
   if (!STORY_LANGUAGES.includes(lang)) {
@@ -821,6 +829,11 @@ app.post('/api/stories', async (req, res) => {
       priorityWords: clean(req.body?.priorityWords),
       // Palabras añadidas hace poco: se busca que salgan ya en la partida.
       newWords: clean(req.body?.newWords),
+      // Lo que ya salió hace poco en este dispositivo: se prefieren otras palabras e historias.
+      recentWords: clean(req.body?.recentWords),
+      recentStoryIds: (Array.isArray(req.body?.recentStoryIds) ? req.body.recentStoryIds : [])
+        .filter((id) => typeof id === 'string' && id.length <= 64)
+        .slice(-MAX_RECENT_STORIES),
       allowGenerate: (units) => isGroqConfigured() && rateLimits.groq.consume(clientKey, units).allowed
     });
     return res.json({ lang, stories, pendingWords });

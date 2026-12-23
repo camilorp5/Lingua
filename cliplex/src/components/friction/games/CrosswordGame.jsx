@@ -8,13 +8,17 @@ import { t } from '../../../i18n/index.js';
  * Crucigrama con las palabras de la bóveda. Pistas: el significado (o la frase de ejemplo con la
  * palabra tapada). Escribir la palabra letra a letra obliga a recordar su ortografía.
  */
-export default function CrosswordGame({ entries, onResult, onBack }) {
-  const [seed, setSeed] = useState(() => Date.now());
+export default function CrosswordGame({ entries, onShown, onResult, onBack, onNewGame }) {
+  const [seed] = useState(() => Date.now());
   const puzzle = useMemo(() => generateCrossword(
     // Sin pista de significado no hay crucigrama posible para esa palabra: se deja fuera.
     entries.map((entry) => ({ ...entry, clue: getClue(entry) })).filter((entry) => entry.clue),
     { random: createRandom(seed), maxWords: 8 }
   ), [entries, seed]);
+  // No todas las palabras se pueden cruzar: solo cuentan como jugadas las que salen.
+  useEffect(() => {
+    if (puzzle.clues.length) onShown?.(puzzle.clues.map((clue) => clue.key));
+  }, [onShown, puzzle]);
   const [answers, setAnswers] = useState({});
   const [activeIndex, setActiveIndexState] = useState(0);
   // Copia inmediata de la pista activa: al tocar una pista se enfoca su casilla en el mismo
@@ -44,15 +48,6 @@ export default function CrosswordGame({ entries, onResult, onBack }) {
       onResult?.(key, !revealed.includes(key));
     });
   }, [onResult, revealed, solvedKeys]);
-
-  function restart() {
-    setSeed((value) => value + 7919);
-    setAnswers({});
-    setActiveIndex(0);
-    setChecked(false);
-    setRevealed([]);
-    reportedRef.current = new Set();
-  }
 
   function focusCell(row, col) {
     inputsRef.current[crosswordCellKey(row, col)]?.focus();
@@ -109,7 +104,7 @@ export default function CrosswordGame({ entries, onResult, onBack }) {
   }
 
   return (
-    <GameShell icon="✏️" title={t('Crucigrama')} subtitle={t('{solved}/{total} resueltas', { solved: solved.length, total: puzzle.clues.length })} onBack={onBack} onRestart={restart}>
+    <GameShell icon="✏️" title={t('Crucigrama')} subtitle={t('{solved}/{total} resueltas', { solved: solved.length, total: puzzle.clues.length })} onBack={onBack} onRestart={onNewGame}>
       {active && !done && (
         <div className="sticky top-0 z-10 rounded-xl border border-amber-400/40 bg-slate-900/95 p-3 text-sm backdrop-blur">
           <span className="font-black text-amber-300">{active.number} {active.direction === 'across' ? '→' : '↓'}</span>{' '}
@@ -173,7 +168,7 @@ export default function CrosswordGame({ entries, onResult, onBack }) {
         <GameOver
           title={t('¡Crucigrama resuelto!')}
           detail={revealed.length ? t('{count} de {total} sin ayuda.', { count: puzzle.clues.length - revealed.length, total: puzzle.clues.length }) : t('Todas sin ayuda. 💪')}
-          onRestart={restart}
+          onRestart={onNewGame}
           onBack={onBack}
         />
       ) : (

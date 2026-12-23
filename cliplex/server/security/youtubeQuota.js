@@ -48,6 +48,14 @@ export function reserveYouTubeQuota(endpoint, now = new Date()) {
   return { used: usage.units, budget };
 }
 
+// Las mejoras en segundo plano solo usan esta parte del presupuesto: el resto queda para las
+// palabras nuevas que pide el usuario.
+const BACKGROUND_SHARE = 0.5;
+
+export function hasBackgroundYouTubeQuota(now = new Date()) {
+  return usage.day !== getQuotaDay(now) || usage.units < getBudget() * BACKGROUND_SHARE;
+}
+
 export function getYouTubeQuotaUsage() {
   return { ...usage, budget: getBudget() };
 }

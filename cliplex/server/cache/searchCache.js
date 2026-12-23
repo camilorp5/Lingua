@@ -25,6 +25,12 @@ export const NOT_FOUND_CACHE_TTL_MS = 7 * DAY_MS;
 // Resultado parcial (faltó YouTube por el límite de búsquedas): se usa tal cual y se intenta
 // completar en segundo plano como mucho una vez cada PARTIAL_RETRY_MS.
 export const PARTIAL_RETRY_MS = 6 * 60 * 60 * 1000;
+// Un parcial que vuelve a quedar incompleto espera cada vez más (cada búsqueda gasta cuota).
+const PARTIAL_BACKOFF_MS = [PARTIAL_RETRY_MS, DAY_MS, 3 * DAY_MS, 7 * DAY_MS];
+// Con menos clips que estos, una palabra se intenta mejorar aunque su búsqueda terminara bien.
+export const MIN_CLIPS_PER_WORD = 12;
+// Espera tras cada búsqueda completa (1.ª, 2.ª, siguientes) antes de probar otra vez.
+const IMPROVE_BACKOFF_MS = [DAY_MS, 7 * DAY_MS, 30 * DAY_MS];
 export const SEARCH_CACHE_MAX_ENTRIES = 5000;
 
 // Subir la versión invalida búsquedas guardadas con un formato de clip anterior
@@ -57,14 +63,39 @@ export function createNotFoundEntry(error, { ttlMs = NOT_FOUND_CACHE_TTL_MS, now
   return { status: 404, body: { error }, expiresAt: now + ttlMs };
 }
 
-/** Resultado con clips pero incompleto (no se pudo consultar YouTube). */
-export function createPartialEntry(clips, { now = Date.now() } = {}) {
-  return { status: 200, body: clips, partial: true, partialSince: now };
+/** Resultado con clips pero incompleto (no se pudo consultar YouTube, o falló a medias). */
+export function createPartialEntry(clips, { now = Date.now(), attempts, tries } = {}) {
+  return { status: 200, body: clips, partial: true, partialSince: now, ...(attempts ? { attempts } : {}), ...(tries ? { tries } : {}) };
+}
+
+/**
+ * Resultado de una búsqueda. `attempts`: búsquedas terminadas (decide qué consultas se prueban la
+ * próxima vez); `tries`: intentos seguidos que quedaron a medias.
+ */
+export function createSearchEntry(clips, { incomplete = false, previous = null, now = Date.now() } = {}) {
+  if (incomplete && clips.length < CLIPS_PER_WORD) {
+    return createPartialEntry(clips, { now, attempts: previous?.attempts, tries: (previous?.tries || 0) + 1 });
+  }
+  return { status: 200, body: clips, attempts: (previous?.attempts || 0) + 1, checkedAt: now };
 }
 
 /** ¿Toca intentar completar este resultado parcial? */
-export function shouldCompletePartial(entry, { now = Date.now(), retryMs = PARTIAL_RETRY_MS } = {}) {
-  return Boolean(entry?.partial) && now - (entry.partialSince || 0) >= retryMs;
+export function shouldCompletePartial(entry, { now = Date.now() } = {}) {
+  const wait = PARTIAL_BACKOFF_MS[Math.min(entry?.tries || 0, PARTIAL_BACKOFF_MS.length - 1)];
+  return Boolean(entry?.partial) && now - (entry.partialSince || 0) >= wait;
+}
+
+/**
+ * ¿Toca buscar más videos? Parciales, y completas con pocos clips (`visible`: los que quedan sin los
+ * prohibidos). Las guardadas antes de contar intentos se revisan la primera vez que se piden.
+ */
+export function shouldImproveEntry(entry, { visible, now = Date.now() } = {}) {
+  if (entry?.status !== 200 || !Array.isArray(entry.body)) return false;
+  if (entry.partial) return shouldCompletePartial(entry, { now });
+  if ((visible ?? entry.body.length) >= MIN_CLIPS_PER_WORD) return false;
+  if (!entry.attempts) return true;
+  const wait = IMPROVE_BACKOFF_MS[Math.min(entry.attempts, IMPROVE_BACKOFF_MS.length) - 1];
+  return now - (entry.checkedAt || 0) >= wait;
 }
 
 // En disco, una entrada con fecha de caducidad no dura más que ella.
@@ -121,6 +152,9 @@ export async function saveSearchEntry(key, entry, { ttlMs = SEARCH_CACHE_TTL_MS 
   if (clips?.length) {
     payload = { ...parseSearchKey(key), clips };
     if (entry.partial) Object.assign(payload, { partial: true, partialSince: entry.partialSince });
+    for (const field of ['attempts', 'tries', 'checkedAt']) {
+      if (Number.isFinite(entry[field])) payload[field] = entry[field];
+    }
   } else if (entry?.status === 404 && Number.isFinite(entry.expiresAt)) {
     payload = { ...parseSearchKey(key), status: 404, error: entry.body?.error || '', expiresAt: entry.expiresAt };
   }

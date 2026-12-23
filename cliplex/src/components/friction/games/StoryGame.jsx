@@ -25,8 +25,7 @@ function keyOf(word) {
  * Las historias vienen del servidor (guardadas en Qdrant y compartidas); si no hay bastantes
  * con estas palabras, el servidor crea alguna nueva.
  */
-export default function StoryGame({ entries, statuses = {}, lang, onResult, onBack, onPlaySentence }) {
-  const [request, setRequest] = useState(0);
+export default function StoryGame({ entries, statuses = {}, lang, recentKeys, recentStoryIds, onShown, onResult, onBack, onNewGame, onPlaySentence }) {
   const [state, setState] = useState({ status: 'loading', stories: [], pendingWords: [], error: '' });
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState({});
@@ -46,9 +45,12 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
     return entries.filter((entry) => Date.parse(entry.savedAt) >= since).map((entry) => entry.word);
   });
 
+  // Las que han salido en las últimas partidas: el servidor prefiere historias con otras.
+  const [recentWords] = useState(() => entries.filter((entry) => recentKeys?.includes(entry.key)).map((entry) => entry.word));
+
   useEffect(() => {
     const controller = new AbortController();
-    fetchStories({ lang, words, priorityWords, newWords, signal: controller.signal })
+    fetchStories({ lang, words, priorityWords, newWords, recentWords, recentStoryIds, signal: controller.signal })
       // El servidor ya las ordena para cubrir el máximo de palabras (primero las nuevas).
       .then(({ stories, pendingWords }) => setState({ status: 'ready', stories, pendingWords, error: '' }))
       .catch((error) => {
@@ -63,7 +65,13 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
         });
       });
     return () => controller.abort();
-  }, [lang, newWords, priorityWords, request, words]);
+  }, [lang, newWords, priorityWords, recentStoryIds, recentWords, words]);
+
+  useEffect(() => {
+    if (!state.stories.length) return;
+    const keys = state.stories.flatMap((item) => item.words.map((word) => keyByWord.get(keyOf(word)))).filter(Boolean);
+    onShown?.(keys, state.stories.map((item) => item.id).filter(Boolean));
+  }, [keyByWord, onShown, state.stories]);
 
   const story = state.stories[index];
   const segments = useMemo(() => (story ? parseStory(story.text, words) : []), [story, words]);
@@ -72,16 +80,6 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
     segments.filter((segment) => segment.type === 'blank').map((segment) => [keyOf(segment.word), segment.word.toLocaleLowerCase()])
   ).values()]), [segments]);
   const finished = state.status === 'ready' && index >= state.stories.length;
-
-  function restart() {
-    setState({ status: 'loading', stories: [], pendingWords: [], error: '' });
-    setRequest((value) => value + 1);
-    setIndex(0);
-    setAnswers({});
-    setGrades(null);
-    setShowBank(false);
-    setScore({ correct: 0, total: 0 });
-  }
 
   function check() {
     const result = gradeStory(segments, answers);
@@ -107,7 +105,7 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
     : finished ? t('Partida terminada') : story ? t('Historia {n} de {total}', { n: index + 1, total: state.stories.length }) : '';
 
   return (
-    <GameShell icon="📖" title={t('Completa la historia')} subtitle={subtitle} onBack={onBack} onRestart={restart}>
+    <GameShell icon="📖" title={t('Completa la historia')} subtitle={subtitle} onBack={onBack} onRestart={onNewGame}>
       {state.status === 'loading' && (
         <section className="flex flex-col items-center gap-2 rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center">
           <span className="text-3xl animate-pulse">📖</span>
@@ -119,14 +117,14 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
       {state.status === 'error' && (
         <section className="flex flex-col items-center gap-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-5 text-center">
           <p className="text-sm text-rose-200">{t(state.error)}</p>
-          <button type="button" onClick={restart} className={gameButton}>{t('Reintentar')}</button>
+          <button type="button" onClick={onNewGame} className={gameButton}>{t('Reintentar')}</button>
         </section>
       )}
 
       {state.status === 'ready' && !state.stories.length && (
         <section className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-5 text-center">
           <p className="text-sm text-slate-300">{t('Todavía no hay historias con tus palabras. Prueba de nuevo en un rato.')}</p>
-          <button type="button" onClick={restart} className={gameButton}>{t('Reintentar')}</button>
+          <button type="button" onClick={onNewGame} className={gameButton}>{t('Reintentar')}</button>
         </section>
       )}
 
@@ -141,7 +139,7 @@ export default function StoryGame({ entries, statuses = {}, lang, onResult, onBa
         <GameOver
           title={t('{score} de {total} huecos correctos', { score: score.correct, total: score.total })}
           detail={t('Las palabras con tilde mal puesta cuentan como bien, pero fíjate en la corrección.')}
-          onRestart={restart}
+          onRestart={onNewGame}
           onBack={onBack}
         />
       )}

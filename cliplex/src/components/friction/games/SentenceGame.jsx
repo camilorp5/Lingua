@@ -10,8 +10,8 @@ const ROUNDS = 5;
  * Ordena la frase: las frases de ejemplo de tus palabras, desordenadas. Reconstruirlas obliga a
  * pensar en el orden y la gramática del idioma, no solo en la palabra suelta.
  */
-export default function SentenceGame({ entries, onResult, onBack, onPlaySentence }) {
-  const [seed, setSeed] = useState(() => Date.now());
+export default function SentenceGame({ entries, onResult, onBack, onNewGame, onPlaySentence }) {
+  const [seed] = useState(() => Date.now());
   const rounds = entries.slice(0, ROUNDS);
   const [round, setRound] = useState(0);
   const [chosen, setChosen] = useState([]);
@@ -22,14 +22,6 @@ export default function SentenceGame({ entries, onResult, onBack, onPlaySentence
   const tokens = entry ? scrambleSentence(entry.example, createRandom(seed + round)) : [];
   const finished = round >= rounds.length;
   const available = tokens.filter((token) => !chosen.some((item) => item.id === token.id));
-
-  function restart() {
-    setSeed((value) => value + 7919);
-    setRound(0);
-    setChosen([]);
-    setResult(null);
-    setScore(0);
-  }
 
   function check() {
     const correct = isSentenceOrderCorrect(chosen, entry.example);
@@ -46,9 +38,9 @@ export default function SentenceGame({ entries, onResult, onBack, onPlaySentence
   }
 
   return (
-    <GameShell icon="🧱" title={t('Ordena la frase')} subtitle={finished ? t('Partida terminada') : t('Frase {n} de {total}', { n: round + 1, total: rounds.length })} onBack={onBack} onRestart={restart}>
+    <GameShell icon="🧱" title={t('Ordena la frase')} subtitle={finished ? t('Partida terminada') : t('Frase {n} de {total}', { n: round + 1, total: rounds.length })} onBack={onBack} onRestart={onNewGame}>
       {finished ? (
-        <GameOver title={t('{score} de {total} frases correctas', { score, total: rounds.length })} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('{score} de {total} frases correctas', { score, total: rounds.length })} onRestart={onNewGame} onBack={onBack} />
       ) : (
         <section className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
           <p className="text-xs text-slate-400">{t('Frase con')} <strong className="text-amber-300">{entry.word}</strong>. {t('Toca las palabras en orden.')}</p>

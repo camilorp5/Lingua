@@ -118,6 +118,8 @@ const NEW_WORD_WAIT_MS = 15_000;
 const WEIGHT_NEW = 4;
 const WEIGHT_PRIORITY = 2;
 const WEIGHT_OTHER = 1;
+// Las que acaban de salir en el juego pesan mucho menos, sean del tipo que sean.
+const RECENT_FACTOR = 0.1;
 const failedWords = new Map(); // `${lang}:${clave}` -> instante hasta el que no se reintenta
 
 export function clearFailedStoryWords() {
@@ -160,7 +162,9 @@ export function selectStoriesByCoverage(candidates, weightOf, count) {
 /**
  * Historias para una bóveda.
  *  1. Elige entre las guardadas (con al menos 2 palabras de la bóveda) las que cubren más palabras,
- *     empezando por las nuevas (`newWords`) y las que cuestan (`priorityWords`).
+ *     empezando por las nuevas (`newWords`) y las que cuestan (`priorityWords`). Las palabras de
+ *     `recentWords` pesan menos, y las historias ya vistas (`recentStoryIds`, de la más antigua a la
+ *     más reciente) solo completan la partida si faltan; entonces se escriben otras nuevas.
  *  2. Las palabras de la bóveda que no salen en NINGUNA historia guardada se apuntan para escribir
  *     historias nuevas con ellas (hasta MAX_GENERATED_PER_REQUEST por petición, si `allowGenerate()`
  *     lo permite), aunque ya haya historias suficientes: así cada palabra nueva acaba teniendo la suya.
@@ -173,6 +177,8 @@ export async function getStoriesForVaultDetailed(lang, vaultWords, {
   count = STORIES_PER_REQUEST,
   priorityWords = [],
   newWords = [],
+  recentWords = [],
+  recentStoryIds = [],
   store = qdrantStoryStore,
   generate = generateStoryWithGroq,
   allowGenerate = () => false,
@@ -184,7 +190,10 @@ export async function getStoriesForVaultDetailed(lang, vaultWords, {
   const vault = new Map(vaultWords.map((word) => [keyOf(word), word]));
   const fresh = new Set(newWords.map(keyOf).filter((key) => vault.has(key)));
   const priority = new Set(priorityWords.map(keyOf).filter((key) => vault.has(key)));
-  const weightOf = (key) => (fresh.has(key) ? WEIGHT_NEW : priority.has(key) ? WEIGHT_PRIORITY : WEIGHT_OTHER);
+  const recent = new Set(recentWords.map(keyOf));
+  const weightOf = (key) => (fresh.has(key) ? WEIGHT_NEW : priority.has(key) ? WEIGHT_PRIORITY : WEIGHT_OTHER)
+    * (recent.has(key) ? RECENT_FACTOR : 1);
+  const seenOrder = new Map(recentStoryIds.map((id, index) => [id, index]));
 
   let stories = [];
   try {
@@ -202,19 +211,23 @@ export async function getStoriesForVaultDetailed(lang, vaultWords, {
       candidates.push({ story, keys, complete: keys.length === story.words.length, sort: random() });
     }
   }
-  const eligible = selectStoriesByCoverage(candidates, weightOf, count).map(({ story }) => story);
+  const unseen = selectStoriesByCoverage(candidates.filter(({ story }) => !seenOrder.has(story.id)), weightOf, count);
+  const seen = candidates
+    .filter(({ story }) => seenOrder.has(story.id))
+    .sort((left, right) => seenOrder.get(left.story.id) - seenOrder.get(right.story.id));
+  const eligible = [...unseen, ...seen].slice(0, count).map(({ story }) => story);
 
   // Palabras sin ninguna historia (las que fallaron hace poco no se reintentan).
   const uncovered = [...vault.keys()]
     .filter((key) => !storyCount.get(key) && !hasRecentFailure(lang, key, now))
     .sort((left, right) => weightOf(right) - weightOf(left) || random() - 0.5);
   const storiesForUncovered = Math.ceil(uncovered.length / 2);
-  const missing = Math.min(Math.max(count - eligible.length, storiesForUncovered), MAX_GENERATED_PER_REQUEST);
+  const missing = Math.min(Math.max(count - unseen.length, storiesForUncovered), MAX_GENERATED_PER_REQUEST);
   if (missing <= 0 || vault.size < 2 || !allowGenerate(missing)) {
     return { stories: eligible, pendingWords: [] };
   }
 
-  const task = generateForVault({ lang, vault, missing, targets: uncovered, priority, store, generate, random, now });
+  const task = generateForVault({ lang, vault, missing, targets: uncovered, priority, recent, store, generate, random, now });
   const pendingWords = uncovered.slice(0, missing * 2).map((key) => vault.get(key));
   const newUncovered = uncovered.some((key) => fresh.has(key));
   const wait = awaitGeneration ?? (eligible.length === 0 || newUncovered);
@@ -249,8 +262,8 @@ export async function getStoriesForVault(lang, vaultWords, options = {}) {
  * Escribe `missing` historias. Cada una incluye hasta 2 palabras de `targets` (las que no tienen
  * historia, en orden de importancia) y se completa con otras de la bóveda (primero las que cuestan).
  */
-async function generateForVault({ lang, vault, missing, targets, priority, store, generate, random, now }) {
-  const usage = new Map([...vault.keys()].map((key) => [key, priority.has(key) ? -1 : 0]));
+async function generateForVault({ lang, vault, missing, targets, priority, recent, store, generate, random, now }) {
+  const usage = new Map([...vault.keys()].map((key) => [key, (priority.has(key) ? -1 : 0) + (recent.has(key) ? 2 : 0)]));
   const queue = [...targets];
   const plans = Array.from({ length: missing }, () => {
     const size = getStoryWordCount(vault.size, random);

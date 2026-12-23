@@ -11,8 +11,8 @@ const FOUND_COLORS = ['bg-emerald-500/70', 'bg-sky-500/70', 'bg-fuchsia-500/70',
  * buscarla); «Ver palabras» la hace más fácil. Se marca tocando la primera y la última letra.
  * Las palabras se leen de izquierda a derecha o de arriba abajo, en horizontal, vertical o diagonal.
  */
-export default function WordSearchGame({ entries, onResult, onBack, onPlayWord }) {
-  const [seed, setSeed] = useState(() => Date.now());
+export default function WordSearchGame({ entries, onResult, onBack, onNewGame, onPlayWord }) {
+  const [seed] = useState(() => Date.now());
   const puzzle = useMemo(() => generateWordSearch(entries, { random: createRandom(seed) }), [entries, seed]);
   const [found, setFound] = useState([]);
   const [start, setStart] = useState(null);
@@ -26,13 +26,6 @@ export default function WordSearchGame({ entries, onResult, onBack, onPlayWord }
     });
   });
   const done = puzzle.placements.length > 0 && found.length === puzzle.placements.length;
-
-  function restart() {
-    setSeed((value) => value + 7919);
-    setFound([]);
-    setStart(null);
-    setFlash('');
-  }
 
   function tapCell(row, col) {
     if (done) return;
@@ -55,7 +48,7 @@ export default function WordSearchGame({ entries, onResult, onBack, onPlayWord }
   }
 
   return (
-    <GameShell icon="🔤" title={t('Sopa de letras')} subtitle={t('{found}/{total} encontradas', { found: found.length, total: puzzle.placements.length })} onBack={onBack} onRestart={restart}>
+    <GameShell icon="🔤" title={t('Sopa de letras')} subtitle={t('{found}/{total} encontradas', { found: found.length, total: puzzle.placements.length })} onBack={onBack} onRestart={onNewGame}>
       <div
         className="grid select-none gap-[2px] rounded-xl border border-slate-800 bg-slate-900 p-1.5"
         style={{ gridTemplateColumns: `repeat(${puzzle.size}, minmax(0, 1fr))` }}
@@ -82,7 +75,7 @@ export default function WordSearchGame({ entries, onResult, onBack, onPlayWord }
       </p>
 
       {done ? (
-        <GameOver title={t('¡Sopa completa!')} detail={t('Encontraste las {count} palabras.', { count: found.length })} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('¡Sopa completa!')} detail={t('Encontraste las {count} palabras.', { count: found.length })} onRestart={onNewGame} onBack={onBack} />
       ) : (
         <section className="flex flex-col gap-2 rounded-2xl border border-slate-800 bg-slate-900 p-3">
           <div className="flex items-center justify-between gap-2">

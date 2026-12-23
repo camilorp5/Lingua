@@ -6,7 +6,7 @@ import { t } from '../../../i18n/index.js';
 const ROUNDS = 8;
 
 /** Dictado: escuchar la palabra y escribirla bien (la ortografía también se aprende). */
-export default function DictationGame({ entries, onResult, onBack, onPlayWord }) {
+export default function DictationGame({ entries, onResult, onBack, onNewGame, onPlayWord }) {
   const words = entries.slice(0, ROUNDS);
   const [round, setRound] = useState(0);
   const [answer, setAnswer] = useState('');
@@ -28,13 +28,6 @@ export default function DictationGame({ entries, onResult, onBack, onPlayWord })
     inputRef.current?.focus();
   }, [round, word]);
 
-  function restart() {
-    setRound(0);
-    setAnswer('');
-    setGrade(null);
-    setScore(0);
-  }
-
   function check(event) {
     event.preventDefault();
     if (grade || !answer.trim()) return;
@@ -51,9 +44,9 @@ export default function DictationGame({ entries, onResult, onBack, onPlayWord })
   }
 
   return (
-    <GameShell icon="🎧" title={t('Dictado')} subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total}', { n: round + 1, total: words.length })} onBack={onBack} onRestart={restart}>
+    <GameShell icon="🎧" title={t('Dictado')} subtitle={finished ? t('Partida terminada') : t('Palabra {n} de {total}', { n: round + 1, total: words.length })} onBack={onBack} onRestart={onNewGame}>
       {finished ? (
-        <GameOver title={t('{score} de {total} bien escritas', { score, total: words.length })} onRestart={restart} onBack={onBack} />
+        <GameOver title={t('{score} de {total} bien escritas', { score, total: words.length })} onRestart={onNewGame} onBack={onBack} />
       ) : (
         <form onSubmit={check} className="flex flex-col items-center gap-4 rounded-2xl border border-slate-800 bg-slate-900 p-5">
           <button

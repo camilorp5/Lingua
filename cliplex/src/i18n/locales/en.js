@@ -173,7 +173,7 @@ export default {
   "Instalar Lingua en tu iPhone": "Install Lingua on your iPhone",
   "Intentar otra": "Try another",
   "Ir a la bóveda": "Go to the vault",
-  "Juega con tus palabras. Aquí no basta con reconocerlas: hay que recordarlas, escribirlas y usarlas. Las que más te cuestan salen primero.": "Play with your words. Recognizing them isn't enough here: you have to recall, write and use them. The ones you struggle with most come first.",
+  "Juega con tus palabras. Aquí no basta con reconocerlas: hay que recordarlas, escribirlas y usarlas. Van rotando para que siempre veas distintas, y las que más te cuestan vuelven antes.": "Play with your words. Recognizing them isn't enough here: you have to recall, write and use them. They rotate so you always see different ones, and the ones you struggle with come back sooner.",
   "Jueves": "Thursday",
   "Jugar otra vez": "Play again",
   "La IA no conoce esta palabra: edita la tarjeta para escribir su significado": "The AI doesn't know this word: edit the card to write its meaning",
