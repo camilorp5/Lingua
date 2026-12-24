@@ -640,6 +640,7 @@ export default function App() {
               statuses={wordStatuses}
               onPlayWordAudio={(word) => playWordAudio(word, vaultLanguage)}
               onPlaySentenceAudio={(sentence) => playClipAudio(sentence, vaultLanguage, 0.9)}
+              onAddWord={(word) => addWordToVault({ word, phonetic: '', dictionaryMeaning: {} }, vaultLanguage)}
               onGameResult={(key, correct, game) => progress.recordChallenge(correct, game)}
               onGoToVault={() => setActiveTab('vault')}
             />

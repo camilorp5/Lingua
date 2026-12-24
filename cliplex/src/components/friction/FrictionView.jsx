@@ -9,6 +9,7 @@ import WordDecodeGame from './games/WordDecodeGame.jsx';
 import MemoryGame from './games/MemoryGame.jsx';
 import DictationGame from './games/DictationGame.jsx';
 import SentenceGame from './games/SentenceGame.jsx';
+import VerbsView from './verbs/VerbsView.jsx';
 import StoryGame from './games/StoryGame.jsx';
 import GuessWordGame from './games/GuessWordGame.jsx';
 import LetterWheelGame from './games/LetterWheelGame.jsx';
@@ -97,6 +98,7 @@ export default function FrictionView({
   onPlayWordAudio,
   onPlaySentenceAudio,
   onGameResult,
+  onAddWord,
   onGoToVault
 }) {
   const [activeGame, setActiveGame] = useState(null); // { id, lang, entries, skipped, round, ... }
@@ -104,6 +106,7 @@ export default function FrictionView({
   // para descartar una partida que aún se estuviera preparando.
   const roundRef = useRef(0);
   const recordedRoundRef = useRef(0);
+  const [showVerbs, setShowVerbs] = useState(false);
   const { getHistory, record } = useGameHistory(profileId);
   const [preparingId, setPreparingId] = useState(null);
   const back = () => {
@@ -119,6 +122,20 @@ export default function FrictionView({
   }, [activeGame, record]);
 
   const game = GAMES.find((item) => item.id === activeGame?.id);
+  if (showVerbs) {
+    return (
+      <VerbsView
+        key={`${profileId}:${lang}`}
+        profileId={profileId}
+        lang={lang}
+        vaultWords={vaultWords}
+        onAddWord={onAddWord}
+        onBack={() => setShowVerbs(false)}
+        onResult={(verb, correct) => onGameResult?.(verb, correct, 'verbs')}
+        onPlaySentence={onPlaySentenceAudio}
+      />
+    );
+  }
   if (game && preparingId) {
     return (
       <GameShell icon={game.icon} title={t(game.title)} onBack={back}>
@@ -202,6 +219,22 @@ export default function FrictionView({
           {onGoToVault && <button type="button" onClick={onGoToVault} className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-black">📦 {t('Ir a la bóveda')}</button>}
         </section>
       )}
+
+      {/* Aparte de los juegos: también sirve con la bóveda vacía (se pueden añadir verbos). */}
+      <button
+        type="button"
+        disabled={Boolean(preparingId)}
+        onClick={() => setShowVerbs(true)}
+        className="flex items-center gap-3 rounded-2xl border border-indigo-500/40 bg-indigo-500/10 p-4 text-left transition-colors hover:border-amber-400 disabled:opacity-50"
+      >
+        <span className="text-3xl">🔁</span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="text-sm font-black text-white">{t('Verbos')}</span>
+          <span className="text-[10px] font-bold uppercase tracking-wide text-indigo-300">{t('Conjugación · repaso espaciado')}</span>
+          <span className="text-[11px] leading-snug text-slate-400">{t('Tus verbos en presente, pasado, futuro y los tiempos que más se usan.')}</span>
+        </span>
+        <span aria-hidden="true" className="text-slate-400">→</span>
+      </button>
 
       <div className="grid grid-cols-2 gap-3">
         {GAMES.map((item) => {

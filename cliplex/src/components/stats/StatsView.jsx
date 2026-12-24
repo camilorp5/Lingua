@@ -52,7 +52,8 @@ const GAME_TITLES = {
   hangman: tk('Ahorcado'),
   memory: tk('Memorama'),
   dictation: tk('Dictado'),
-  sentence: tk('Ordena la frase')
+  sentence: tk('Ordena la frase'),
+  verbs: tk('Verbos')
 };
 const STATUS_ICONS = { red: '🔴', yellow: '🟡', green: '🟢' };
 

@@ -462,6 +462,26 @@ export function fetchWordClues({ word, lang }) {
   return getGenerated('/api/word-clues', word, lang);
 }
 
+/** Tabla de conjugación de un infinitivo: { infinitive, tenses: [{ id, irregular, forms, examples }] }. */
+export function fetchConjugation({ verb, lang }) {
+  return getGenerated('/api/verb-conjugation', verb, lang);
+}
+
+export const MAX_DETECT_WORDS = 40;
+
+/** Cuáles son verbos: { [palabra]: infinitivo | '' } ('' = no es un verbo; si falta, no se sabe). */
+export async function detectVerbs({ words, lang, signal }) {
+  const res = await fetch(`${API_BASE_URL}/api/verbs/detect`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ words, lang }),
+    signal
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.verbs) throw Object.assign(new Error(data?.error || `Error HTTP ${res.status}`), { status: res.status });
+  return data.verbs;
+}
+
 /**
  * Revisión con IA de una frase del alumno: { usesWord, correct, verdict, score, feedback,
  * corrected, alternatives }.

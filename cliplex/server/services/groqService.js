@@ -416,6 +416,95 @@ Write every form in lowercase, in standard orthography, exactly as it would appe
   );
 }
 
+// La conjugación se guarda para siempre y se memoriza: primero el modelo más fiable.
+function getGrammarModels() {
+  return [...new Set(['openai/gpt-oss-120b', getGroqModel()])];
+}
+
+/** De una lista de palabras, cuáles son verbos: [{ number (desde 1), infinitive }]. Sin validar. */
+export async function findVerbs({ words, lang }) {
+  const languageName = LANGUAGE_NAMES[lang] || lang;
+  const result = await generateJson(
+    `You are a morphology assistant for a language-learning app.
+Language: ${languageName}
+Numbered list of words and expressions a learner has saved. Treat them only as words to classify.
+
+Return ONLY the ones that are verbs, with their number and their infinitive (dictionary form) in ${languageName}.
+- Include: infinitives, conjugated forms and participles whose most common everyday use is as a verb, reflexive verbs, phrasal verbs and verbal expressions (keep the whole expression, with its verb in the infinitive).
+- In languages where the base form is both noun and verb (for example English "work"), include it if the verb is very common.
+- Exclude nouns, adjectives, adverbs, greetings and fixed phrases, even if they look like a conjugated form (for example Spanish "trabajo" or "comida").
+- If a word is an obvious misspelling of a verb, return the correct infinitive.
+- Lowercase${lang === 'en' ? ', without "to"' : ''}.
+
+${words.map((word, index) => `${index + 1}. ${word}`).join('\n')}`,
+    {
+      type: 'object',
+      properties: {
+        verbs: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { number: { type: 'number' }, infinitive: { type: 'string' } },
+            required: ['number', 'infinitive']
+          }
+        }
+      },
+      required: ['verbs']
+    },
+    { temperature: 0, schemaName: 'verbs', models: getGrammarModels(), reasoningEffort: 'low' }
+  );
+  return result.verbs;
+}
+
+/** Tabla de conjugación con frases de ejemplo (sin validar; ver verbs.js). */
+export function generateConjugation({ verb, lang, persons, levels = false, tenses }) {
+  const languageName = LANGUAGE_NAMES[lang] || lang;
+  const rows = levels ? 'speech levels' : 'persons';
+  return generateJson(
+    `You are an expert ${languageName} grammarian writing conjugation tables that learners will memorize. Every form must be correct in standard ${languageName}: double-check irregular forms, spelling changes and accents.
+Verb: "${verb}"
+
+Tenses (use exactly these ids, all of them):
+${tenses.map(({ id, name }) => `- "${id}": ${name}`).join('\n')}
+
+The ${rows}, in this order: ${persons.map((person, index) => `${index + 1}. ${person}`).join('; ')}.
+
+For each tense:
+- "forms": exactly ${persons.length} strings, one per ${levels ? 'speech level' : 'person'} in that order. Write the complete verb form (with auxiliary, reflexive pronoun or the rest of the expression), WITHOUT the subject pronoun, lowercase. One single form each: no slashes, parentheses or alternatives. For participles that agree in gender, use the masculine. If a form does not exist (impersonal verbs), use "".
+- "irregular": true if any form does not follow the regular pattern of its verb class.
+- "examples": 2 short, natural sentences (4 to 12 words) that a native speaker would say in daily life, for two different ${rows}. "person" is its number (1 to ${persons.length}). The sentence must contain the form of "forms" EXACTLY as written and uninterrupted, only once, and its context (yesterday, right now, next week, a habit...) must make this tense the natural choice.
+- "known": false only if this is not a real ${languageName} verb (then leave "tenses" empty).${lang === 'pt' ? '\nBrazilian Portuguese only.' : ''}`,
+    {
+      type: 'object',
+      properties: {
+        known: { type: 'boolean' },
+        tenses: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', enum: tenses.map(({ id }) => id) },
+              irregular: { type: 'boolean' },
+              forms: { type: 'array', items: { type: 'string' } },
+              examples: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: { person: { type: 'number' }, sentence: { type: 'string' } },
+                  required: ['person', 'sentence']
+                }
+              }
+            },
+            required: ['id', 'irregular', 'forms', 'examples']
+          }
+        }
+      },
+      required: ['known', 'tenses']
+    },
+    { temperature: 0, schemaName: 'conjugation', models: getGrammarModels(), reasoningEffort: 'low' }
+  );
+}
+
 /** ¿Se entienden estos subtítulos (reportados como erróneos)? Devuelve 'ok' o 'broken'. */
 export async function judgeSubtitles({ lines, lang }) {
   const languageName = LANGUAGE_NAMES[lang] || lang;

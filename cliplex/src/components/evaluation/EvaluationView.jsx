@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import MicrophoneCheck from './MicrophoneCheck.jsx';
 import QuestionCard from './QuestionCard.jsx';
 import {
   EVALUATION_DURATION_MS,
@@ -330,6 +331,7 @@ export default function EvaluationView({
   onGoToVault
 }) {
   const [isEditingSchedule, setIsEditingSchedule] = useState(false);
+  const [isCheckingMicrophone, setIsCheckingMicrophone] = useState(false);
   const {
     schedule,
     confirmSchedule,
@@ -351,9 +353,9 @@ export default function EvaluationView({
     Math.max(1, eligibleCount * getQuestionsPerWord(eligibleCount))
   ) / 60000);
 
-  function start() {
+  function start(canSpeak) {
+    setIsCheckingMicrophone(false);
     const selected = selectEvaluationWords(words, languageData.words, now);
-    const canSpeak = typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
     const questions = buildEvaluationQuestions(selected, { pool: words, canSpeak, uiLang: getUiLanguage(), previous: languageData.words });
     evaluation.startSession(lang, selected, questions, {
       weekStart: availability.since,
@@ -390,6 +392,15 @@ export default function EvaluationView({
           setIsEditingSchedule(false);
         }}
         onCancel={schedule ? () => setIsEditingSchedule(false) : undefined}
+      />
+    );
+  } else if (isCheckingMicrophone && availability.status !== 'locked' && eligibleCount > 0) {
+    content = (
+      <MicrophoneCheck
+        speechLang={speechLang}
+        languageName={languageName || lang}
+        onStart={start}
+        onBack={() => setIsCheckingMicrophone(false)}
       />
     );
   } else {
@@ -429,7 +440,7 @@ export default function EvaluationView({
               <li>{t('Sin opciones de adivinar: primero escribes o dices cada palabra a partir de su significado, su traducción o una frase; después, en qué frase está bien usada.')}</li>
               {restingCount > 0 && <li>🌿 {t(restingCount === 1 ? '{count} palabra en verde espera su próximo repaso.' : '{count} palabras en verde esperan su próximo repaso.', { count: restingCount })}</li>}
             </ul>
-            <button type="button" onClick={start} className={primaryButton}>{t('Comenzar prueba')}</button>
+            <button type="button" onClick={() => setIsCheckingMicrophone(true)} className={primaryButton}>{t('Comenzar prueba')}</button>
           </section>
         )}
 

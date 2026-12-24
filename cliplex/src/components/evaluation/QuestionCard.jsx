@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import useSpeechInput from '../../hooks/useSpeechInput.js';
 import { OPTION_LETTERS, QUESTION_TYPE_LABELS } from '../../utils/weeklyEvaluation.js';
 import { t } from '../../i18n/index.js';
 import T from '../../i18n/T.jsx';
@@ -54,40 +55,13 @@ function StrictTextAnswer(props) {
 }
 
 function SpeakingAnswer({ question, value, onChange, speechLang }) {
-  const [isListening, setIsListening] = useState(false);
-  const [error, setError] = useState('');
-  const recognitionRef = useRef(null);
-
-  useEffect(() => () => recognitionRef.current?.abort?.(), []);
-
-  function listen() {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setError(t('Tu navegador no reconoce voz.'));
-      return;
-    }
-    recognitionRef.current?.abort?.();
-    const recognition = new SpeechRecognition();
-    recognitionRef.current = recognition;
-    recognition.lang = speechLang;
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 3;
-    recognition.onstart = () => {
-      setError('');
-      setIsListening(true);
-    };
-    recognition.onend = () => setIsListening(false);
-    recognition.onerror = (event) => {
-      setIsListening(false);
-      setError(t('No se pudo escuchar ({error}).', { error: event.error }));
-    };
-    recognition.onresult = (event) => {
-      // Se guardan todas las alternativas: basta con que una contenga la palabra.
-      const alternatives = [...event.results[0]].map((result) => result.transcript);
-      onChange(alternatives.join(' | '));
-    };
-    recognition.start();
-  }
+  const [typing, setTyping] = useState(false);
+  // Se guardan todas las alternativas: basta con que una contenga la palabra.
+  const { status, partial, error, start, stop } = useSpeechInput({
+    lang: speechLang,
+    onResult: (alternatives) => onChange(alternatives.join(' | '))
+  });
+  const heard = partial || (value ? value.split(' | ')[0] : '');
 
   return (
     <div className="flex flex-col gap-2">
@@ -96,14 +70,22 @@ function SpeakingAnswer({ question, value, onChange, speechLang }) {
       <p className="text-base font-semibold text-white">“{question.meaning}”</p>
       <button
         type="button"
-        onClick={listen}
-        disabled={isListening}
+        onClick={status === 'listening' ? stop : start}
+        disabled={status === 'starting'}
         className="rounded-xl bg-indigo-600 py-2.5 text-sm font-black text-white hover:bg-indigo-500 disabled:opacity-60"
       >
-        🎙️ {t(isListening ? 'Escuchando…' : value ? 'Repetir' : 'Hablar')}
+        🎙️ {status === 'listening' ? t('Escuchando…') : status === 'starting' ? t('Preparando…') : t(value ? 'Repetir' : 'Hablar')}
       </button>
-      {value && <p className="text-xs text-slate-400">{t('Entendí: “{text}”', { text: value.split(' | ')[0] })}</p>}
+      {heard && !typing && <p role="status" className="text-xs text-slate-400">{t('Entendí: “{text}”', { text: heard })}</p>}
       {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
+      {/* Si el micrófono falla a mitad de la prueba, la pregunta no se pierde. */}
+      {typing ? (
+        <TextAnswer value={value} onChange={onChange} placeholder={t('Palabra')} />
+      ) : (error || value) && status === 'idle' && (
+        <button type="button" onClick={() => { setTyping(true); onChange(''); }} className="self-start text-xs font-bold text-amber-400 hover:text-amber-300">
+          ⌨️ {t('¿No te entiende? Escríbela')}
+        </button>
+      )}
     </div>
   );
 }

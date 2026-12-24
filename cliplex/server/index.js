@@ -30,6 +30,7 @@ import { FLASHCARD_LANGUAGES, getFlashcardContent, isValidFlashcardWord } from '
 import { STORY_LANGUAGES, getStoriesForVaultDetailed } from './services/stories.js';
 import { isGroqConfigured, judgeSubtitles, reviewLearnerSentence } from './services/groqService.js';
 import { getWordClues } from './services/wordClues.js';
+import { detectVerbs, getConjugation, MAX_DETECT_WORDS } from './services/verbs.js';
 import { MAX_QUERY_LENGTH, MAX_SEEDS, MUSIC_LANGUAGES, musicService } from './services/musicService.js';
 import { TRANSLATION_LANGUAGES, getCachedLineTranslations, getLineTranslations, normalizeTranslationLines } from './services/subtitleTranslation.js';
 import {
@@ -803,6 +804,35 @@ async function serveGenerated(req, res, getContent, label) {
 }
 
 app.get('/api/word-clues', (req, res) => serveGenerated(req, res, getWordClues, '/api/word-clues'));
+
+// Verbos: tabla de conjugación de un infinitivo (se genera una vez y se comparte).
+app.get('/api/verb-conjugation', (req, res) => serveGenerated(req, res, getConjugation, '/api/verb-conjugation'));
+
+// Cuáles de estas palabras son verbos: { verbs: { [palabra]: infinitivo | '' } }.
+app.post('/api/verbs/detect', async (req, res) => {
+  const lang = resolveAppLanguage(req.body?.lang ?? '');
+  if (!FLASHCARD_LANGUAGES.includes(lang)) return res.status(400).json({ error: 'Idioma no soportado' });
+  const { words } = req.body || {};
+  if (!Array.isArray(words) || words.length > MAX_DETECT_WORDS) {
+    return res.status(400).json({ error: `Envía una lista de hasta ${MAX_DETECT_WORDS} palabras.` });
+  }
+  let denied = null;
+  try {
+    const verbs = await detectVerbs(words.filter(isAcceptableWord), lang, {
+      canGenerate: () => {
+        const allowance = rateLimits.groq.consume(getClientKey(req));
+        if (!allowance.allowed) denied = allowance;
+        return allowance.allowed && isGroqConfigured();
+      }
+    });
+    return res.json({ lang, verbs });
+  } catch (err) {
+    if (denied) return sendRateLimited(res, denied, rateLimits.groq.name);
+    const status = [429, 503, 504].includes(err?.status) ? err.status : 502;
+    console.error('[Server] Error en /api/verbs/detect:', err?.message || err);
+    return res.status(status).json({ error: 'No se pudieron detectar los verbos.' });
+  }
+});
 
 // --- Lingua Music --------------------------------------------------------------
 // Canciones de YouTube (categoría Música) y su letra sincronizada. Lo ya buscado se sirve de la

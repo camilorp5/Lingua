@@ -288,6 +288,14 @@ When a word is added to the vault, the app saves it right away. In the backgroun
 
 Results are cached in `clip-cache.json` (`flashcards` namespace). When the model does not know a word, the endpoint returns 422 and the card stays empty and editable; that answer is cached for 7 days. Without `GROQ_API_KEY` the endpoint returns 503 and cards stay editable.
 
+## Verbs
+
+*Fricción → Verbos* practises the conjugation of the verbs in the vault. When the section opens, Groq says which vault words are verbs and gives their infinitive (`/api/verbs/detect`, once per word). A verb added there, as an infinitive or conjugated, is saved in the vault as an infinitive, so it also gets clips, a flashcard and games.
+
+- **Tenses.** `shared/verbTenses.js` sets the tenses and persons of each language (the most used when speaking; for Brazilian Portuguese, for example, the future is *ir* + infinitive). Practice starts with present, past and future, and the user can switch the others on. If you change them, raise `CONJUGATION_VERSION`.
+- **Tables.** Groq builds each table once (`openai/gpt-oss-120b` first) and it is stored for everyone in Qdrant (`…-conjugations`). `verbs.js` checks it before saving: number of persons, fixed auxiliaries, characters, and that every example sentence contains the form. A table with errors is requested once more. These checks cannot catch every wrong form.
+- **Review.** Each verb + tense pair is reviewed after 1, 3, 7, 16 and 35 days; a mistake sends it back to the start. New pairs are multiple choice; after that the form has to be typed. Progress is stored in the browser.
+
 ## Pronunciation audio
 
 Put one recording per word in `server/audio/pronunciations/<lang>/`, named after the word (`pt/saudade.mp3`, `pt/bom dia.mp3`). Supported formats: mp3, m4a, aac, ogg, oga, opus, wav and webm. When the learner taps a word's 🔊 button, the app plays that file. If there is no file, it uses the browser's speech synthesis. Full sentences always use speech synthesis. Naming rules are in [`server/audio/pronunciations/README.md`](server/audio/pronunciations/README.md).
