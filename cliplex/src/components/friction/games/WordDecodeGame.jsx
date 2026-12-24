@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import GameShell, { GameOver, gameButton, gameSecondaryButton } from './GameShell.jsx';
-import { getClue, toGridForm } from '../../../utils/games/gameWords.js';
+import { toGridForm } from '../../../utils/games/gameWords.js';
 import { ALPHABETS } from '../../../utils/games/miniGames.js';
 import {
   DECODE_MAX_ATTEMPTS,
@@ -31,8 +31,7 @@ const MARK_LABELS = {
 /**
  * Descifra la palabra: hay que adivinar una palabra de la bóveda en 5 intentos. Cada intento es
  * una fila con una casilla por letra; al comprobarlo, verde = letra en su sitio y amarillo =
- * letra de la palabra en otra posición. La pista es su significado: así no es solo lógica,
- * hay que recordar qué palabra de la bóveda expresa esa idea.
+ * letra de la palabra en otra posición. Sin ninguna pista: solo los colores de cada intento.
  */
 export default function WordDecodeGame({ entries, lang, onResult, onBack, onNewGame, onPlayWord }) {
   const words = useMemo(() => entries.slice(0, ROUNDS), [entries]);
@@ -128,9 +127,6 @@ export default function WordDecodeGame({ entries, lang, onResult, onBack, onNewG
       ) : (
         <>
           <section className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
-            {getClue(entry) && (
-              <p className="w-full text-sm text-slate-200"><span className="text-[10px] font-black uppercase tracking-wide text-indigo-300">{t('Pista')} · </span>{getClue(entry)}</p>
-            )}
             <p className="text-center text-xs text-slate-400">
               {t('{n} letras · {attempts} intentos · las tildes no cuentan', { n: target.length, attempts: DECODE_MAX_ATTEMPTS })}
             </p>

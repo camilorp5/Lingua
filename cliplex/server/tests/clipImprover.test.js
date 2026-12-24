@@ -110,8 +110,8 @@ test('cuándo toca buscar más', () => {
   assert.equal(shouldImproveEntry(twice, { visible: 3, now: 6 * DAY }), false);
   const failed = createSearchEntry(clips(3), { incomplete: true, previous: createPartialEntry(clips(3), { tries: 1 }), now: 0 });
   assert.deepEqual([failed.partial, failed.tries], [true, 2]);
-  assert.equal(shouldImproveEntry(failed, { visible: 3, now: 2 * DAY }), false);
-  assert.equal(shouldImproveEntry(failed, { visible: 3, now: 3 * DAY }), true);
+  assert.equal(shouldImproveEntry(failed, { visible: 3, now: DAY - 1 }), false);
+  assert.equal(shouldImproveEntry(failed, { visible: 3, now: DAY }), true);
   assert.equal(shouldImproveEntry({ status: 404, body: {} }, { visible: 0 }), false);
 });
 

@@ -113,12 +113,15 @@ Language check for Portuguese: YouTube Studio lets creators tag a video as "Port
 
 ### Words with few videos
 
-A search that YouTube cut short (subtitles blocked with a 429, quota exhausted, half of the transcripts failing) is saved as *partial*, never as final. Whenever the app asks for saved words (`/api/clips` or `/api/clips/batch`), the server picks up to 3 of them, those with the fewest clips, and looks for more in the background, one at a time (`clipImprover.js`). It keeps the clips the word already has. Eligible words:
+A search that YouTube cut short (subtitles blocked with a 429, quota exhausted, half of the transcripts failing) is saved as *partial*, never as final. When a user opens the app (`/api/clips`, `/api/clips/batch`) and every 3 minutes while it stays open (`POST /api/clips/refill`), the server picks up to 3 of them, those with the fewest clips, and looks for more in the background, one at a time (`clipImprover.js`). It keeps the clips the word already has. Eligible words:
 
-- **Partial** results: after 6 hours, then 1, 3 and 7 days if they keep failing.
-- **Complete results with fewer than 12 clips**: after 1, 7 and then every 30 days. The first retry uses three other in-context queries; later ones repeat the basic searches to catch new uploads. Results saved before attempts were counted are retried the first time they are requested.
+- **Words that lost videos** (deleted by a user, or removed for bad subtitles) and have fewer than 15: right away. Deleting a video also starts the search for its replacement.
+- **Partial** results: after 1 hour, then 6 hours and 1, 3 and 7 days if they keep failing. Running out of YouTube quota does not count as a failure: they wait until it is renewed.
+- **Complete results with fewer than 12 clips**: after 1, 7 and then every 30 days. Retries alternate between other in-context queries and the basic searches. Results saved before attempts were counted are retried the first time they are requested.
 
-These searches count against the client's new-search limit and stop once half of the daily YouTube budget is spent. To improve every word at once, run `npm run top-up-clips -- --all` from your own network.
+**Register of unfinished words** (`pendingWords.js`, Qdrant collection `<QDRANT_COLLECTION>-pending-words`). A word that could not be completed (deleted video with no YouTube quota left, a failed or interrupted search) is written down there. The register is shared by all users and survives restarts: the next time anyone opens the app, its words go first, whatever language that person studies. A word leaves the register when its search finishes.
+
+These searches have their own limit per client (`RATE_LIMIT_BACKGROUND_SEARCHES_PER_HOUR`), separate from the user's new searches, and stop once half of the daily YouTube budget is spent. To improve every word at once, run `npm run top-up-clips -- --all` from your own network.
 
 YouTube quota: a search costs 100 units, so a word that needs YouTube spends 200–700 units (the default daily quota is 10,000). Words already covered by channels and Qdrant spend nothing.
 
@@ -192,7 +195,17 @@ copy(localStorage.getItem('clipLex_blocked_videos'))
 
 ### Subtitle reports
 
-The ⋮ menu of every video in the feed has **Report subtitles**. A report is stored in Qdrant (collection `<QDRANT_COLLECTION>-subtitle-reports`, or `QDRANT_SUBTITLE_REPORTS_COLLECTION`), one entry per video, with the profiles and words that reported it and a copy of the subtitle lines the user saw. Reported videos keep showing until you review them:
+The ⋮ menu of every video in the feed has **Report subtitles**. A report is stored in Qdrant (collection `<QDRANT_COLLECTION>-subtitle-reports`, or `QDRANT_SUBTITLE_REPORTS_COLLECTION`), one entry per video, with the profiles and words that reported it and a copy of the subtitle lines the user saw. 
+
+The server reviews reports by itself in the background, when one arrives and while someone uses the app (`subtitleReviewer.js`). It downloads the subtitles again and asks Groq whether the fragment makes sense:
+
+- Unusable subtitles: the video is banned and a replacement is searched for.
+- The new subtitles are different and make sense: they replace the old ones in every word that uses the video.
+- Unchanged, but reported by a second profile or again after a review: the video is banned.
+- Unchanged, first report: dismissed.
+- Subtitles could not be downloaded: it stays pending and is retried after a day.
+
+You can still review them by hand:
 
 ```bash
 npm run review-subtitles                         # pending reports, most reported first
@@ -326,6 +339,7 @@ The API has no accounts, so its protections focus on abuse of shared resources. 
 |---|---|---|
 | Any `/api` request | 240 per minute | `RATE_LIMIT_API_PER_MINUTE` |
 | Searches that need YouTube (word not cached and not enough stored clips) | 20 per hour | `RATE_LIMIT_NEW_SEARCHES_PER_HOUR` |
+| Background searches that complete words while the app is open | 20 per hour | `RATE_LIMIT_BACKGROUND_SEARCHES_PER_HOUR` |
 | Flashcard content, clues and stories (Groq) | 300 per hour | `RATE_LIMIT_GROQ_PER_HOUR` |
 | Subtitle translations not yet cached (Groq) | 300 per hour | `RATE_LIMIT_TRANSLATIONS_PER_HOUR` |
 | Newly banned videos (delete button + browser sync) | 30 per hour | `RATE_LIMIT_BANS_PER_HOUR` |

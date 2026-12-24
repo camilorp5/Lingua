@@ -14,6 +14,7 @@ import MusicView from './components/music/MusicView.jsx';
 import useMusicLibrary from './hooks/useMusicLibrary.js';
 import { UI_TRANSLATIONS } from './config/translations.js';
 import { LANGUAGES } from './config/languages.js';
+import useBackgroundRefill from './hooks/useBackgroundRefill.js';
 import useBlockedVideos from './hooks/useBlockedVideos.js';
 import useVault from './hooks/useVault.js';
 import useCardGeneration from './hooks/useCardGeneration.js';
@@ -142,6 +143,7 @@ export default function App() {
   // La bóveda que se muestra es siempre la del idioma destino elegido en el menú general.
   const vaultLanguage = targetLang;
   const vaultWords = vaults[vaultLanguage] || EMPTY_VAULT;
+  useBackgroundRefill({ profileId: activeProfileId, targetLang: vaultLanguage, words: vaultWords });
   const wordStatuses = evaluation.statusesByLanguage[vaultLanguage] || EMPTY_STATUSES;
   const greenWordKeys = useMemo(() => new Set(
     Object.keys(wordStatuses).filter((key) => wordStatuses[key] === 'green')

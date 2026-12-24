@@ -12,7 +12,7 @@ import { installOriginLogPrefix, withDefaultOrigin } from './executionOrigin.js'
 
 // Los scripts (warm-cache, top-up-clips...) también etiquetan sus logs con su origen.
 installOriginLogPrefix();
-import { reserveYouTubeQuota } from '../security/youtubeQuota.js';
+import { markYouTubeQuotaExhausted, reserveYouTubeQuota } from '../security/youtubeQuota.js';
 import {
   getSearchRegionCode,
   getSubtitleLanguageRank,
@@ -27,7 +27,7 @@ import { getWordVariants } from './wordVariants.js';
 import { getSearchPhrases, PHRASES_PER_ROUND } from './searchPhrases.js';
 import { getQdrantConfig, getVideoPointId as getTranscriptPointId, qdrantRequest } from './qdrantClient.js';
 import { getBannedVideoIds, withoutBannedClips } from './bannedVideos.js';
-import { getChannelLibrary } from './channelLibrary.js';
+import { getChannelLibrary, saveLibraryVideo } from './channelLibrary.js';
 import { getBlockedChannels, isChannelBlocked, withoutBlockedChannelClips } from './blockedChannels.js';
 import { CLIPS_PER_WORD, clipsOverlap } from './clipTopUp.js';
 
@@ -68,6 +68,8 @@ export async function fetchYouTubeJson(endpoint, params, apiKey) {
   const data = await response.json().catch(() => null);
 
   if (!response.ok || data?.error) {
+    const reasons = (data?.error?.errors || []).map(({ reason }) => reason);
+    if (reasons.some((reason) => reason === 'quotaExceeded' || reason === 'dailyLimitExceeded')) markYouTubeQuotaExhausted();
     const error = new Error(data?.error?.message || `YouTube request failed (${response.status}).`);
     error.status = response.status === 403 ? 502 : response.status;
     throw error;
@@ -879,8 +881,8 @@ function filterEligibleCandidates(candidates, videoDetails, lang, word, source, 
 }
 
 /**
- * Busca en YouTube. `round`: 0 = búsquedas básicas + primeras frases en contexto; 1 = solo las demás
- * frases; 2 o más = básicas otra vez (videos nuevos). Devuelve { clips, extraClips, incomplete }:
+ * Busca en YouTube. `round`: 0 = búsquedas básicas + primeras frases en contexto; después alterna:
+ * impares = solo frases (un grupo distinto cada vez); pares = solo las básicas. Devuelve { clips, extraClips, incomplete }:
  * `incomplete` si algún fallo (429, cuota, subtítulos) dejó la búsqueda a medias; los errores que
  * lanza llevan la misma marca.
  */
@@ -902,8 +904,7 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
   const regionCode = getSearchRegionCode(relevanceLanguage);
   const regionParams = regionCode ? { regionCode } : {};
   console.info(`[Diagnóstico búsqueda] inicio palabra="${word}" idiomaObjetivo=${relevanceLanguage} región=${regionCode || '-'}.`);
-  const runBase = round !== 1;
-  // Ronda 1: se saltan las búsquedas básicas (ya hechas hace poco) y se va directo a otras frases.
+  const runBase = round % 2 === 0;
   const searchData = !runBase ? { items: [] } : await fetchYouTubeJson(
     'https://www.googleapis.com/youtube/v3/search',
     {
@@ -1155,10 +1156,11 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
 
   // La palabra en contexto: expresiones y situaciones en las que se dice (ver searchPhrases.js).
   let phraseCandidateCount = 0;
-  if (round < 2 && needsMore()) {
+  if ((round === 0 || !runBase) && needsMore()) {
+    const group = Math.ceil(round / 2) % 2;
     const { phrases, failed } = await getSearchPhrases(word, relevanceLanguage);
     if (failed) searchFailed = true;
-    for (const phrase of phrases.slice(round * PHRASES_PER_ROUND, (round + 1) * PHRASES_PER_ROUND)) {
+    for (const phrase of phrases.slice(group * PHRASES_PER_ROUND, (group + 1) * PHRASES_PER_ROUND)) {
       if (!needsMore()) break;
       phraseCandidateCount += await searchMore({ ...expandedSearchParams, q: phrase }, 'búsqueda en contexto');
     }
@@ -1214,6 +1216,48 @@ async function findLiveClipsForWord(word, lang = 'en', matcher = createWordMatch
 /** Transcripción de un video (youtube-transcript y luego yt-dlp), para `npm run cache-channels`. */
 export function fetchVideoTranscript(videoId, lang) {
   return requestTranscript(videoId, lang);
+}
+
+/** Líneas de una transcripción entre dos segundos (las que muestra un clip). */
+export function getTranscriptLines(transcript, startSec, endSec) {
+  return getClipLines(transcript, startSec, endSec);
+}
+
+/**
+ * El mismo clip con otra transcripción del video: la aparición de la palabra más cercana al momento
+ * que ya tenía. null si la palabra ya no sale.
+ */
+export async function rebuildClip(clip, word, lang, transcript) {
+  const { variants } = await getWordVariants(word, lang);
+  const matcher = createWordMatcher(word, variants);
+  const { indexes, matchType } = findAllWordMatches(transcript, matcher);
+  if (!indexes.length) return null;
+  const distance = (index) => Math.abs(transcript[index].offset / 1000 - (clip.startSec || 0));
+  const nearest = indexes.reduce((best, index) => (distance(index) < distance(best) ? index : best));
+  return { ...clip, ...annotateClip(buildClip(clip, transcript, getMatchWindow(transcript, nearest)), matcher, matchType) };
+}
+
+/** Sustituye la transcripción guardada de un video (búsquedas y canales preferidos). */
+export async function replaceStoredTranscript(videoId, lang, transcript, transcriptLanguage) {
+  const config = getQdrantConfig();
+  await ensureQdrantCollection(config);
+  const data = await qdrantRequest(config, '/points', {
+    method: 'POST',
+    body: { ids: [getTranscriptPointId(videoId)], with_payload: true, with_vector: false }
+  });
+  const payload = data?.result?.[0]?.payload;
+  if (payload?.videoId === videoId) {
+    const { matches: oldMatches, ...metadata } = payload;
+    const matches = [];
+    for (const match of Array.isArray(oldMatches) ? oldMatches : []) {
+      const clip = await rebuildClip({ videoId, startSec: match.startSec }, match.word, lang, transcript);
+      if (clip) matches.push({ ...match, startSec: clip.startSec, endSec: clip.endSec, targetSentence: clip.targetSentence, matchType: clip.matchType });
+    }
+    // `metadata` incluye la transcripción antigua: se pisa con la nueva.
+    await cacheTranscript(config, videoId, transcript, matches, { ...metadata, transcript, transcriptLanguage });
+  }
+  const channelVideo = (await getChannelLibrary(lang)).find((video) => video.videoId === videoId);
+  if (channelVideo) await saveLibraryVideo({ ...channelVideo, transcript, transcriptLanguage });
 }
 
 /** Mismo criterio de idioma que la búsqueda normal (rechaza p. ej. pt-PT). */

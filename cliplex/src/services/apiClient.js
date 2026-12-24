@@ -161,6 +161,32 @@ export async function prefetchWordClips({ words, targetLang, profileId }) {
   return { missing };
 }
 
+/**
+ * Pide al servidor que siga buscando videos para las palabras a las que les faltan. No espera a que
+ * termine: devuelve cuántos tiene ya cada una, y las que han ganado videos salen de la caché de la
+ * sesión para que se vuelvan a pedir la próxima vez que se usen.
+ */
+export async function requestClipRefill({ words, targetLang, profileId }) {
+  const res = await fetch(`${API_BASE_URL}/api/clips/refill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ words: words.slice(0, BATCH_SIZE), targetLang, profileId })
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || `Error HTTP ${res.status}`);
+  for (const [word, count] of Object.entries(data?.counts || {})) {
+    const key = getClipCacheKey({ word, targetLang, profileId });
+    const cached = readCachedClips(key);
+    if (!cached || count <= cached.length) continue;
+    memoryClipCache.delete(key);
+    try {
+      sessionStorage.removeItem(SESSION_CACHE_PREFIX + key);
+    } catch {
+      // sessionStorage no disponible: basta con la memoria.
+    }
+  }
+}
+
 async function requestWordClips({
   word,
   targetLang,

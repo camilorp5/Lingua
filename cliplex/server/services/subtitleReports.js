@@ -69,6 +69,8 @@ export function mergeSubtitleReport(existing, { videoId, profileId, word, lang, 
   }
 
   const sanitizedLines = sanitizeReportedLines(lines);
+  // Veces que ya se revisó y lo han vuelto a reportar.
+  const reviews = (existing?.reviews || 0) + (existing?.status === 'resolved' ? 1 : 0);
   return {
     videoId,
     status: 'pending',
@@ -79,7 +81,8 @@ export function mergeSubtitleReport(existing, { videoId, profileId, word, lang, 
     // Los subtítulos tal y como los vio quien reportó (los más recientes).
     lines: sanitizedLines.length ? sanitizedLines : existing?.lines || [],
     firstReportedAt: existing?.firstReportedAt || reportedAt,
-    lastReportedAt: reportedAt
+    lastReportedAt: reportedAt,
+    ...(reviews ? { reviews } : {})
   };
 }
 
@@ -129,6 +132,16 @@ export async function listSubtitleReports({ status = 'pending' } = {}) {
   return reports.sort((left, right) => (
     right.reportCount - left.reportCount || String(right.lastReportedAt).localeCompare(String(left.lastReportedAt))
   ));
+}
+
+/** La revisión automática no pudo decidir: anota cuándo se intentó para no repetirla enseguida. */
+export async function postponeSubtitleReport(videoId) {
+  const config = getReportsConfig();
+  await ensureReportsCollection(config);
+  await qdrantRequest(config, '/points/payload?wait=true', {
+    method: 'POST',
+    body: { payload: { lastReviewAt: new Date().toISOString() }, points: [getVideoPointId(videoId)] }
+  });
 }
 
 /** Marca reportes como revisados con su resolución (regenerated | banned | dismissed). */

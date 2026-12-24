@@ -59,7 +59,7 @@ const GAMES = [
   {
     id: 'decode', icon: '🧩', title: tk('Descifra la palabra'), skill: tk('Lógica · ortografía'),
     description: tk('Adivina tu palabra en 5 intentos: verde si la letra está en su sitio, amarilla si está en otra posición.'),
-    min: 1, count: 5, filter: (item) => isDecodeWord(item.word), needsClue: true, component: WordDecodeGame
+    min: 1, count: 5, filter: (item) => isDecodeWord(item.word), component: WordDecodeGame
   },
   {
     id: 'hangman', icon: '🪢', title: tk('Ahorcado'), skill: tk('Recuperación · ortografía'),

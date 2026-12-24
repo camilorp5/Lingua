@@ -47,17 +47,19 @@ export function getSearchResultPointId(key) {
  */
 export function toSearchEntry(payload) {
   if (!payload?.key) return null;
+  let entry;
   if (payload.status === 404) {
-    return Number.isFinite(payload.expiresAt)
-      ? { status: 404, body: { error: payload.error || '' }, expiresAt: payload.expiresAt }
-      : null;
+    if (!Number.isFinite(payload.expiresAt)) return null;
+    entry = { status: 404, body: { error: payload.error || '' }, expiresAt: payload.expiresAt };
+  } else {
+    if (!Array.isArray(payload.clips)) return null;
+    entry = { status: 200, body: payload.clips };
   }
-  if (!Array.isArray(payload.clips)) return null;
-  const entry = { status: 200, body: payload.clips };
   if (payload.partial) Object.assign(entry, { partial: true, partialSince: payload.partialSince || 0 });
   for (const field of ['attempts', 'tries', 'checkedAt']) {
     if (Number.isFinite(payload[field])) entry[field] = payload[field];
   }
+  if (payload.gap) entry.gap = true;
   return entry;
 }
 
@@ -78,6 +80,26 @@ export async function readStoredSearches(keys) {
       if (entry) found.set(point.payload.key, entry);
     }
   }
+  return found;
+}
+
+/** Todas las búsquedas guardadas: [{ key, entry }]. Recorre la colección entera: úsese poco. */
+export async function listStoredSearches() {
+  const config = getStoreConfig();
+  await ensureStoreCollection(config);
+  const found = [];
+  let offset;
+  do {
+    const data = await qdrantRequest(config, '/points/scroll', {
+      method: 'POST',
+      body: { limit: 100, with_payload: true, with_vector: false, ...(offset == null ? {} : { offset }) }
+    });
+    for (const point of data?.result?.points || []) {
+      const entry = toSearchEntry(point.payload);
+      if (entry) found.push({ key: point.payload.key, entry });
+    }
+    offset = data?.result?.next_page_offset;
+  } while (offset !== undefined && offset !== null);
   return found;
 }
 
@@ -123,6 +145,7 @@ export async function deleteStoredSearches({ keys = [], lang } = {}) {
 }
 
 export const qdrantSearchResultStore = {
+  list: listStoredSearches,
   readMany: readStoredSearches,
   write: writeStoredSearch,
   delete: deleteStoredSearches

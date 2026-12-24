@@ -5,7 +5,8 @@
 // servidor agote la cuota entera: al llegar al presupuesto las búsquedas nuevas responden 429
 // y lo ya guardado (caché, Qdrant) sigue funcionando.
 //
-// Es en memoria: al reiniciar el servidor vuelve a cero (YouTube sigue siendo el límite final).
+// Es en memoria: al reiniciar el servidor vuelve a cero. Si YouTube responde que la cuota se agotó,
+// se da por gastada hasta el día siguiente (markYouTubeQuotaExhausted).
 
 const DEFAULT_DAILY_BUDGET = 9000;
 // Coste en unidades de cada endpoint de la API.
@@ -46,6 +47,11 @@ export function reserveYouTubeQuota(endpoint, now = new Date()) {
   }
   usage.units += cost;
   return { used: usage.units, budget };
+}
+
+/** YouTube avisó de que ya no queda cuota hoy: no se vuelve a llamar hasta que se renueve. */
+export function markYouTubeQuotaExhausted(now = new Date()) {
+  usage = { day: getQuotaDay(now), units: getBudget() };
 }
 
 // Las mejoras en segundo plano solo usan esta parte del presupuesto: el resto queda para las

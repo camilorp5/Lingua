@@ -3,17 +3,32 @@ import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
 import { createClipImprover } from './services/clipImprover.js';
+import { createPendingWords } from './services/pendingWords.js';
 import { hasBackgroundYouTubeQuota } from './security/youtubeQuota.js';
-import { findAdditionalClipsForWord, listCachedWordCounts, searchClipsForWord } from './services/youtubeService.js';
+import {
+  fetchVideoTranscript,
+  findAdditionalClipsForWord,
+  getTranscriptLines,
+  listCachedWordCounts,
+  rebuildClip,
+  replaceStoredTranscript,
+  searchClipsForWord
+} from './services/youtubeService.js';
+import { createSubtitleReviewer } from './services/subtitleReviewer.js';
 import { banVideos, getBannedVideoIds } from './services/bannedVideos.js';
-import { reportSubtitles } from './services/subtitleReports.js';
+import {
+  listSubtitleReports,
+  postponeSubtitleReport,
+  reportSubtitles,
+  resolveSubtitleReports
+} from './services/subtitleReports.js';
 import { CLIPS_PER_WORD } from './services/clipTopUp.js';
 import { getBlockedChannels, isChannelBlocked } from './services/blockedChannels.js';
 import { logYouTubeNetworkConfig } from './services/youtubeNetwork.js';
 import { resolveAppLanguage } from './services/languagePolicy.js';
 import { FLASHCARD_LANGUAGES, getFlashcardContent, isValidFlashcardWord } from './services/flashcardContent.js';
 import { STORY_LANGUAGES, getStoriesForVaultDetailed } from './services/stories.js';
-import { isGroqConfigured, reviewLearnerSentence } from './services/groqService.js';
+import { isGroqConfigured, judgeSubtitles, reviewLearnerSentence } from './services/groqService.js';
 import { getWordClues } from './services/wordClues.js';
 import { MAX_QUERY_LENGTH, MAX_SEEDS, MUSIC_LANGUAGES, musicService } from './services/musicService.js';
 import { TRANSLATION_LANGUAGES, getCachedLineTranslations, getLineTranslations, normalizeTranslationLines } from './services/subtitleTranslation.js';
@@ -25,8 +40,8 @@ import {
 } from './services/pronunciationAudio.js';
 import {
   createNotFoundEntry,
-  PARTIAL_RETRY_MS,
   createPartialEntry,
+  createPartialNotFoundEntry,
   createSearchEntry,
   getCachedSearchClips,
   getSearchCacheKey,
@@ -34,6 +49,7 @@ import {
   getSearchEntry,
   saveSearchEntry,
   listSearchCacheWordsWithClips,
+  listSearchEntries,
   normalizeSearchWord,
   purgeSearchCacheForLanguage,
   purgeSearchCacheForWord,
@@ -102,6 +118,8 @@ const rateLimits = {
   api: createRateLimiter({ name: 'api', windowMs: 60 * 1000, max: limitFromEnv('RATE_LIMIT_API_PER_MINUTE', 240) }),
   // Palabras que no están en caché y obligan a buscar (YouTube + Qdrant + subtítulos).
   newSearches: createRateLimiter({ name: 'búsquedas nuevas', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_NEW_SEARCHES_PER_HOUR', 20) }),
+  // Palabras que se completan solas mientras se usa la app: cupo propio, no gasta el del usuario.
+  backgroundSearches: createRateLimiter({ name: 'búsquedas en segundo plano', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_BACKGROUND_SEARCHES_PER_HOUR', 20) }),
   // Llamadas que pueden acabar en Groq (significados y traducciones).
   groq: createRateLimiter({ name: 'groq', windowMs: HOUR_MS, max: limitFromEnv('RATE_LIMIT_GROQ_PER_HOUR', 300) }),
   // Traducciones de subtítulos que no están en caché (cupo propio: no compite con historias y pistas).
@@ -166,12 +184,16 @@ function createLiveSearchAllowance(clientKey, onDenied) {
   };
 }
 
-// Palabras incompletas o con pocos videos: se mejoran en segundo plano (clipImprover.js). Gasta del
-// cupo de búsquedas nuevas del cliente y solo una parte de la cuota diaria de YouTube.
+// Palabras incompletas o con pocos videos: se mejoran en segundo plano (clipImprover.js). Tiene un
+// cupo propio por cliente y solo usa una parte de la cuota diaria de YouTube. Las que no se pueden
+// completar quedan registradas (pendingWords.js) para la próxima vez que alguien entre a la app.
+const pendingWords = createPendingWords();
 const clipImprover = createClipImprover({
   readEntry: getSearchEntry,
   saveEntry: saveSearchEntry,
   search: findAdditionalClipsForWord,
+  hasQuota: hasBackgroundYouTubeQuota,
+  pendingWords,
   getIsExcluded: async () => {
     const [banned, blockedChannels] = await Promise.all([getBannedVideoIds(), getBlockedChannels()]);
     return (clip) => banned.has(clip.videoId) || isChannelBlocked(clip, blockedChannels);
@@ -182,9 +204,73 @@ function improveInBackground(req, items) {
   const clientKey = getClientKey(req);
   const cliente = sanitizeClientOrigin(req.get('x-lingua-origin'));
   clipImprover.enqueue(items, {
-    allowYouTube: () => hasBackgroundYouTubeQuota() && rateLimits.newSearches.consume(clientKey).allowed,
+    allowYouTube: () => hasBackgroundYouTubeQuota() && rateLimits.backgroundSearches.consume(clientKey).allowed,
     run: (task) => runWithOrigin({ origen: 'fondo:mejorar-palabra', cliente, motivo: 'pocos-videos' }, task)
   });
+}
+
+// Al entrar a la app y mientras se usa: las palabras pedidas y las que quedaron sin completar, de
+// cualquier usuario e idioma. No hace esperar a la respuesta.
+async function improveWithRegistered(req, items) {
+  let registered = [];
+  try {
+    registered = await clipImprover.listRegistered(getSearchEntries);
+  } catch (error) {
+    console.warn(`[Pendientes] No se pudieron retomar las palabras sin completar: ${error.message}`);
+  }
+  improveInBackground(req, [...items, ...registered]);
+}
+
+// Subtítulos reportados: se revisan solos en segundo plano (subtitleReviewer.js).
+const subtitleReviewer = createSubtitleReviewer({
+  listReports: () => listSubtitleReports({ status: 'pending' }),
+  getStoredClip: async ({ videoId, contexts = [], startSec = 0 }) => {
+    const entries = await getSearchEntries(contexts.map(({ word, lang }) => getSearchCacheKey(lang, word)));
+    return [...entries.values()]
+      .flatMap((entry) => (Array.isArray(entry.body) ? entry.body : []))
+      .filter((clip) => clip.videoId === videoId)
+      .sort((left, right) => Math.abs(left.startSec - startSec) - Math.abs(right.startSec - startSec))[0] || null;
+  },
+  download: fetchVideoTranscript,
+  getLines: getTranscriptLines,
+  judge: async (options) => {
+    if (!isGroqConfigured()) return null;
+    try {
+      return await judgeSubtitles(options);
+    } catch (error) {
+      console.warn(`[Reportes] La IA no pudo revisar los subtítulos: ${error.message}`);
+      return null;
+    }
+  },
+  applyTranscript: async ({ videoId, lang, transcript, language }) => {
+    await replaceStoredTranscript(videoId, lang, transcript, language);
+    // El mismo video puede salir en varias palabras: se corrige en todas.
+    for (const { key, word, lang: entryLang, entry } of await listSearchEntries()) {
+      if (entryLang !== lang || !Array.isArray(entry.body) || !entry.body.some((clip) => clip.videoId === videoId)) continue;
+      const clips = [];
+      for (const clip of entry.body) {
+        const next = clip.videoId === videoId ? await rebuildClip(clip, word, lang, transcript) : clip;
+        if (next && !clips.some((other) => other.id && other.id === next.id)) clips.push(next);
+      }
+      const gap = clips.length < entry.body.length ? { gap: true } : {};
+      if (gap.gap) await pendingWords.add({ key, word, lang, reason: 'deleted' });
+      await saveSearchEntry(key, clips.length
+        ? { ...entry, body: clips, ...gap }
+        : { ...createNotFoundEntry(`No quedan videos disponibles para "${word}".`), gap: true });
+    }
+  },
+  ban: async ({ videoId, contexts = [] }) => {
+    await banVideos([{ videoId, word: contexts[0]?.word, lang: contexts[0]?.lang, source: 'subtitles' }]);
+    for (const { word, lang } of contexts) {
+      await pendingWords.add({ key: getSearchCacheKey(lang, normalizeSearchWord(word)), word, lang, reason: 'deleted' });
+    }
+  },
+  resolve: (videoId, resolution) => resolveSubtitleReports([videoId], resolution),
+  postpone: postponeSubtitleReport
+});
+
+function reviewReportsInBackground(options) {
+  runWithOrigin({ origen: 'fondo:revisar-subtitulos' }, () => { subtitleReviewer.check(options); });
 }
 
 app.get('/api/clips', async (req, res) => {
@@ -241,6 +327,7 @@ app.get('/api/clips', async (req, res) => {
       console.log(`[Server] Clips parciales para "${word}": ${clips.length} (sin YouTube por el límite); guardados como parciales.`);
       const partialResponse = createPartialEntry(clips);
       await saveSearchEntry(cacheKey, partialResponse);
+      pendingWords.add({ key: cacheKey, word: normalizedWord, lang: targetLang, reason: 'quota' });
       const partial = filterBlockedResponse(partialResponse, blockedIds, word.trim(), blockedChannels);
       return res.status(partial.status).json(partial.body);
     }
@@ -249,9 +336,14 @@ app.get('/api/clips', async (req, res) => {
     const response = createSearchEntry(clips, { incomplete });
     // Disco + Qdrant: la próxima vez (aunque haya un deploy por medio) sale al instante.
     await saveSearchEntry(cacheKey, response);
+    if (response.partial) pendingWords.add({ key: cacheKey, word: normalizedWord, lang: targetLang, reason: 'incomplete' });
     const filtered = filterBlockedResponse(response, blockedIds, word.trim(), blockedChannels);
     return res.status(filtered.status).json(filtered.body);
   } catch (err) {
+    // Denegada, a medias o fallida: queda anotada para intentarla otra vez.
+    if (liveSearchDenied || err?.incomplete || err?.status !== 404) {
+      pendingWords.add({ key: cacheKey, word: normalizedWord, lang: targetLang, reason: liveSearchDenied ? 'quota' : 'error' });
+    }
     if (liveSearchDenied) return sendRateLimited(res, liveSearchDenied, rateLimits.newSearches.name);
     const status = err?.status || 500;
     const body = { error: err?.message || 'Error interno al buscar clips' };
@@ -259,7 +351,7 @@ app.get('/api/clips', async (req, res) => {
 
     // "Sin videos": se recuerda unos días (disco + Qdrant), así sobrevive a los reinicios.
     if (status === 404) {
-      await saveSearchEntry(cacheKey, createNotFoundEntry(body.error, err.incomplete ? { ttlMs: PARTIAL_RETRY_MS } : {}));
+      await saveSearchEntry(cacheKey, err.incomplete ? createPartialNotFoundEntry(body.error) : createNotFoundEntry(body.error));
     }
 
     return res.status(status).json(body);
@@ -308,11 +400,49 @@ app.post('/api/clips/batch', async (req, res) => {
         key: getSearchCacheKey(targetLang, normalized), word: original, lang: targetLang, entry, visible: clips[original].length
       });
     }
-    improveInBackground(req, stored);
+    improveWithRegistered(req, stored);
     return res.json({ lang: targetLang, clips, missing });
   } catch (err) {
     console.error('[Server] Error en /api/clips/batch:', err);
     return res.status(503).json({ error: 'No se pudieron leer las búsquedas guardadas' });
+  }
+});
+
+// La app lo llama cada pocos minutos mientras se usa: sigue rellenando por detrás los huecos de las
+// palabras de la bóveda (videos eliminados, búsquedas incompletas) y revisando subtítulos reportados.
+// Responde enseguida con cuántos videos tiene ya cada palabra.
+app.post('/api/clips/refill', async (req, res) => {
+  const { words, profileId } = req.body || {};
+  const targetLang = resolveAppLanguage(req.body?.targetLang ?? '');
+  if (!targetLang) return res.status(400).json({ error: 'Idioma no soportado' });
+  if (!Array.isArray(words) || words.length > MAX_BATCH_WORDS) {
+    return res.status(400).json({ error: `Envía una lista de hasta ${MAX_BATCH_WORDS} palabras.` });
+  }
+  if (profileId !== undefined && (typeof profileId !== 'string' || !PROFILE_ID_PATTERN.test(profileId))) {
+    return res.status(400).json({ error: 'Perfil inválido' });
+  }
+  try {
+    const valid = words.filter(isAcceptableWord).map((word) => ({ word, normalized: normalizeSearchWord(word) }));
+    const [entries, blockedChannels] = await Promise.all([
+      getSearchEntries([...new Set(valid.map(({ normalized }) => getSearchCacheKey(targetLang, normalized)))]),
+      getBlockedChannels()
+    ]);
+    const counts = {};
+    const items = [];
+    for (const { word, normalized } of valid) {
+      const key = getSearchCacheKey(targetLang, normalized);
+      const entry = entries.get(key);
+      if (!entry) continue;
+      const filtered = filterBlockedResponse(entry, await getExcludedVideoIds(profileId, targetLang, normalized), word, blockedChannels);
+      counts[word] = filtered.status === 200 ? filtered.body.length : 0;
+      items.push({ key, word: word.trim(), lang: targetLang, entry, visible: counts[word] });
+    }
+    improveWithRegistered(req, items);
+    reviewReportsInBackground();
+    return res.json({ counts });
+  } catch (err) {
+    console.error('[Server] Error en /api/clips/refill:', err);
+    return res.status(503).json({ error: 'No se pudieron completar los videos' });
   }
 });
 
@@ -399,19 +529,28 @@ app.post('/api/clips/block', async (req, res) => {
       { ttlMs: BLOCKED_TTL_MS, maxEntries: BLOCKED_MAX_ENTRIES }
     );
 
-    // Se quita de la búsqueda guardada (disco + Qdrant). Si no queda ninguno, la palabra pasa a
-    // "sin videos" unos días en vez de buscarse otra vez en la siguiente petición.
+    // Se quita de la búsqueda guardada (disco + Qdrant) y se marca el hueco (`gap`) para buscar otro.
     const searchKey = getSearchCacheKey(targetLang, normalizedWord);
     const cached = await getSearchEntry(searchKey);
+    let withGap = null;
     if (cached?.status === 200 && Array.isArray(cached.body) && cached.body.some((clip) => clip.videoId === videoId)) {
       const remaining = cached.body.filter((clip) => clip.videoId !== videoId);
-      await saveSearchEntry(searchKey, remaining.length
-        ? { ...cached, body: remaining }
-        : createNotFoundEntry(`No quedan videos disponibles para "${normalizedWord}".`));
+      withGap = remaining.length
+        ? { ...cached, body: remaining, gap: true }
+        : { ...createNotFoundEntry(`No quedan videos disponibles para "${normalizedWord}".`), gap: true };
+      await saveSearchEntry(searchKey, withGap);
     }
 
     // Prohibido para siempre y para todas las palabras: no se vuelve a mostrar, cachear ni descargar.
     await banVideos([{ videoId, word: normalizedWord, lang: targetLang, source: 'app' }]);
+
+    if (withGap) {
+      // Se anota antes de buscar: si no hay cuota o el servidor se reinicia, se retoma más tarde.
+      await pendingWords.add({ key: searchKey, word: normalizedWord, lang: targetLang, reason: 'deleted' });
+      improveInBackground(req, [{
+        key: searchKey, word: normalizedWord, lang: targetLang, entry: withGap, visible: withGap.status === 200 ? withGap.body.length : 0
+      }]);
+    }
 
     console.log(`[Server] Video ${videoId} eliminado para todos ("${normalizedWord}", ${targetLang}, desde el perfil ${profileId}).`);
     return res.json({ ok: true });
@@ -421,8 +560,7 @@ app.post('/api/clips/block', async (req, res) => {
   }
 });
 
-// Reporte de subtítulos con errores (menú ⋮ del feed). Solo se guarda: el video sigue
-// mostrándose hasta que se revise con `npm run review-subtitles`.
+// Reporte de subtítulos con errores (menú ⋮ del feed): se guarda y se revisa en segundo plano.
 app.post('/api/clips/subtitle-report', async (req, res) => {
   const { profileId, word, videoId, startSec, lines } = req.body || {};
   const targetLang = resolveAppLanguage(req.body?.targetLang ?? 'en');
@@ -449,6 +587,7 @@ app.post('/api/clips/subtitle-report', async (req, res) => {
       lines
     });
     console.log(`[Server] Subtítulos de ${videoId} reportados (${report.reportCount} reportes, perfil ${profileId}).`);
+    reviewReportsInBackground({ force: true });
     return res.json({ ok: true });
   } catch (err) {
     console.error('[Server] Error en /api/clips/subtitle-report:', err);

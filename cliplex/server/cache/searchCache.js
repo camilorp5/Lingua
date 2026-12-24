@@ -24,9 +24,9 @@ export const SEARCH_CACHE_TTL_MS = 30 * DAY_MS;
 export const NOT_FOUND_CACHE_TTL_MS = 7 * DAY_MS;
 // Resultado parcial (faltó YouTube por el límite de búsquedas): se usa tal cual y se intenta
 // completar en segundo plano como mucho una vez cada PARTIAL_RETRY_MS.
-export const PARTIAL_RETRY_MS = 6 * 60 * 60 * 1000;
+export const PARTIAL_RETRY_MS = 60 * 60 * 1000;
 // Un parcial que vuelve a quedar incompleto espera cada vez más (cada búsqueda gasta cuota).
-const PARTIAL_BACKOFF_MS = [PARTIAL_RETRY_MS, DAY_MS, 3 * DAY_MS, 7 * DAY_MS];
+const PARTIAL_BACKOFF_MS = [PARTIAL_RETRY_MS, DAY_MS / 4, DAY_MS, 3 * DAY_MS, 7 * DAY_MS];
 // Con menos clips que estos, una palabra se intenta mejorar aunque su búsqueda terminara bien.
 export const MIN_CLIPS_PER_WORD = 12;
 // Espera tras cada búsqueda completa (1.ª, 2.ª, siguientes) antes de probar otra vez.
@@ -63,6 +63,14 @@ export function createNotFoundEntry(error, { ttlMs = NOT_FOUND_CACHE_TTL_MS, now
   return { status: 404, body: { error }, expiresAt: now + ttlMs };
 }
 
+/**
+ * "Sin videos" porque la búsqueda quedó a medias: se responde 404 al instante, pero se vuelve a
+ * intentar en segundo plano como cualquier parcial.
+ */
+export function createPartialNotFoundEntry(error, { now = Date.now(), attempts, tries } = {}) {
+  return { ...createNotFoundEntry(error, { now }), ...createPartialEntry([], { now, attempts, tries }), status: 404, body: { error } };
+}
+
 /** Resultado con clips pero incompleto (no se pudo consultar YouTube, o falló a medias). */
 export function createPartialEntry(clips, { now = Date.now(), attempts, tries } = {}) {
   return { status: 200, body: clips, partial: true, partialSince: now, ...(attempts ? { attempts } : {}), ...(tries ? { tries } : {}) };
@@ -87,12 +95,16 @@ export function shouldCompletePartial(entry, { now = Date.now() } = {}) {
 
 /**
  * ¿Toca buscar más videos? Parciales, y completas con pocos clips (`visible`: los que quedan sin los
- * prohibidos). Las guardadas antes de contar intentos se revisan la primera vez que se piden.
+ * prohibidos). Si falta alguno porque se eliminó, toca ya. Las guardadas antes de contar intentos se revisan la primera vez que se piden.
  */
 export function shouldImproveEntry(entry, { visible, now = Date.now() } = {}) {
+  // Se eliminó algún video desde la última búsqueda: hay hueco que rellenar cuanto antes.
+  if (entry?.gap) return (visible ?? 0) < CLIPS_PER_WORD;
+  if (entry?.partial) return shouldCompletePartial(entry, { now });
   if (entry?.status !== 200 || !Array.isArray(entry.body)) return false;
-  if (entry.partial) return shouldCompletePartial(entry, { now });
-  if ((visible ?? entry.body.length) >= MIN_CLIPS_PER_WORD) return false;
+  const count = visible ?? entry.body.length;
+  if (count < entry.body.length && count < CLIPS_PER_WORD) return true;
+  if (count >= MIN_CLIPS_PER_WORD) return false;
   if (!entry.attempts) return true;
   const wait = IMPROVE_BACKOFF_MS[Math.min(entry.attempts, IMPROVE_BACKOFF_MS.length) - 1];
   return now - (entry.checkedAt || 0) >= wait;
@@ -151,19 +163,30 @@ export async function saveSearchEntry(key, entry, { ttlMs = SEARCH_CACHE_TTL_MS 
   let payload = null;
   if (clips?.length) {
     payload = { ...parseSearchKey(key), clips };
-    if (entry.partial) Object.assign(payload, { partial: true, partialSince: entry.partialSince });
-    for (const field of ['attempts', 'tries', 'checkedAt']) {
-      if (Number.isFinite(entry[field])) payload[field] = entry[field];
-    }
   } else if (entry?.status === 404 && Number.isFinite(entry.expiresAt)) {
     payload = { ...parseSearchKey(key), status: 404, error: entry.body?.error || '', expiresAt: entry.expiresAt };
   }
   if (!payload) return;
+  if (entry.partial) Object.assign(payload, { partial: true, partialSince: entry.partialSince });
+  for (const field of ['attempts', 'tries', 'checkedAt']) {
+    if (Number.isFinite(entry[field])) payload[field] = entry[field];
+  }
+  if (entry.gap) payload.gap = true;
   try {
     await store.write(key, payload);
   } catch (error) {
     console.warn(`[Caché búsquedas] No se pudo guardar en Qdrant: ${error.message}`);
   }
+}
+
+/** Búsquedas de la versión actual (disco y Qdrant): [{ key, lang, word, entry }]. */
+export async function listSearchEntries() {
+  const entries = new Map();
+  for (const { key, entry } of await getStore()?.list?.() || []) entries.set(key, entry);
+  for (const key of await listCachedKeys('searches')) entries.set(key, await getCachedValue('searches', key));
+  return [...entries]
+    .filter(([key, entry]) => entry && key.startsWith(`${SEARCH_CACHE_VERSION}:`))
+    .map(([key, entry]) => ({ key, ...parseSearchKey(key), entry }));
 }
 
 async function deleteFromStore(options) {
