@@ -5,11 +5,11 @@ import { applyTeamEvent } from '../utils/teamChat.js';
 const RETRY_DELAYS_MS = [1000, 3000, 8000, 20000];
 
 /**
- * Mensajes de un grupo en vivo. Se desconecta con la app en segundo plano y se vuelve a conectar al
+ * Mensajes y partida de Stop de un grupo, en vivo. Se desconecta con la app en segundo plano y se vuelve a conectar al
  * volver o si se corta. `status`: 'connecting' | 'live' | 'retrying'.
  */
 export default function useTeamRoom(lang) {
-  const [room, setRoom] = useState({ messages: [], online: 0 });
+  const [room, setRoom] = useState({ messages: [], online: 0, game: null });
   const [status, setStatus] = useState('connecting');
 
   useEffect(() => {

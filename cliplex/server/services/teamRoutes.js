@@ -3,6 +3,7 @@
 // teamChat.js; TEAM_CHAT_ENABLED=0 lo apaga sin tocar el resto de la app.
 import { Router } from 'express';
 import { createRateLimiter, getClientKey, sendRateLimited } from '../security/rateLimit.js';
+import { createTeamGames } from './teamGame.js';
 import { createTeamChat, getAuthorId, sanitizeName, sanitizeText } from './teamChat.js';
 
 const CLIENT_ID_PATTERN = /^[\w-]{8,64}$/;
@@ -19,13 +20,26 @@ export function createTeamRouter({
   maxStreamsPerClient = 10,
   messagesPerMinute = 15,
   reportsPerHour = 10,
+  gameActionsPerMinute = 120,
+  gameTimes = {},
   heartbeatMs = HEARTBEAT_MS
 } = {}) {
   const router = Router();
   const limits = {
     messages: createRateLimiter({ name: 'mensajes de Team', windowMs: 60 * 1000, max: messagesPerMinute }),
-    reports: createRateLimiter({ name: 'reportes de Team', windowMs: 60 * 60 * 1000, max: reportsPerHour })
+    reports: createRateLimiter({ name: 'reportes de Team', windowMs: 60 * 60 * 1000, max: reportsPerHour }),
+    // Aparte de los mensajes: jugar (borradores, votos) no gasta el cupo de escribir.
+    games: createRateLimiter({ name: 'partidas de Team', windowMs: 60 * 1000, max: gameActionsPerMinute })
   };
+  const games = createTeamGames({
+    times: gameTimes,
+    onChange: (lang, game) => chat.broadcast(lang, 'game', { game }),
+    onFinish: (lang, { id, authorId, name, ranking }) => {
+      const text = ranking.slice(0, 5).map((player, index) => `${index + 1}. ${player.name}: ${player.score}`).join('\n');
+      chat.post(lang, { authorId, name, text, clientId: `stop-${id}`, kind: 'stop' })
+        .catch((error) => console.warn(`[Team] No se pudo publicar el resultado: ${error.message}`));
+    }
+  });
   const streams = new Map(); // IP → conexiones abiertas
   let totalStreams = 0;
 
@@ -80,7 +94,8 @@ export function createTeamRouter({
     try {
       leave = await chat.join(req.params.lang, (event, data) => {
         begin();
-        write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        const payload = event === 'snapshot' ? { ...data, game: games.get(req.params.lang) } : data;
+        write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
       });
     } catch (error) {
       close();
@@ -102,6 +117,35 @@ export function createTeamRouter({
     const allowance = limits.messages.consume(getClientKey(req));
     if (!allowance.allowed) return sendRateLimited(res, allowance, limits.messages.name);
     return res.status(201).json({ message: await chat.post(req.params.lang, { authorId, name, text, clientId }) });
+  }));
+
+  // Pregunta al azar para animar la conversación: la ve todo el grupo.
+  router.post('/rooms/:lang/question', handle(async (req, res) => {
+    const authorId = getAuthorId(req.body?.secret);
+    const name = sanitizeName(req.body?.name);
+    const { clientId } = req.body || {};
+    if (!authorId || !name || typeof clientId !== 'string' || !CLIENT_ID_PATTERN.test(clientId)) return res.status(400).json({ error: 'Identidad inválida' });
+    const allowance = limits.messages.consume(getClientKey(req));
+    if (!allowance.allowed) return sendRateLimited(res, allowance, limits.messages.name);
+    return res.status(201).json({ message: await chat.ask(req.params.lang, { authorId, name, clientId }) });
+  }));
+
+  // Partida de Stop: create, join, leave, start, answers, stop, vote, ready (teamGame.js).
+  router.post('/rooms/:lang/game/:action', handle(async (req, res) => {
+    const authorId = getAuthorId(req.body?.secret);
+    const name = sanitizeName(req.body?.name);
+    if (!games.isAction(req.params.action)) return res.status(404).json({ error: 'No encontrado' });
+    if (!authorId || !name) return res.status(400).json({ error: 'Identidad inválida' });
+    const allowance = limits.games.consume(getClientKey(req));
+    if (!allowance.allowed) return sendRateLimited(res, allowance, limits.games.name);
+    const { categories, rounds, seconds, round, answers, playerId, category } = req.body;
+    try {
+      const game = games.act(req.params.lang, req.params.action, { authorId, name, categories, rounds, seconds, round, answers, playerId, category });
+      return res.json({ authorId, game });
+    } catch (error) {
+      if (!error.status) throw error;
+      return res.status(error.status).json({ error: error.message, code: error.code });
+    }
   }));
 
   router.post('/rooms/:lang/messages/:id/delete', handle(async (req, res) => {

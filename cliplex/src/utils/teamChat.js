@@ -9,21 +9,37 @@ export function addMessages(current, incoming) {
   return [...byId.values()].sort((left, right) => left.at - right.at).slice(-MAX_SHOWN);
 }
 
-/** Aplica un aviso del servidor al estado { messages, online }. */
-export function applyTeamEvent(state, event, data) {
+// El servidor dice cuánto falta (los relojes de dos dispositivos no coinciden).
+const withDeadline = (game, now) => (game ? { ...game, deadline: game.remainingMs === null ? null : now + game.remainingMs } : null);
+
+/** Aplica un aviso del servidor al estado { messages, online, game }. */
+export function applyTeamEvent(state, event, data, now = Date.now()) {
   switch (event) {
     case 'snapshot':
       // El historial del servidor manda: así desaparece lo borrado mientras no había conexión.
-      return { messages: addMessages([], data.messages), online: data.online };
+      return { messages: addMessages([], data.messages), online: data.online, game: withDeadline(data.game, now) };
     case 'message':
       return { ...state, messages: addMessages(state.messages, [data]) };
     case 'removed':
       return { ...state, messages: state.messages.filter((message) => message.id !== data.id) };
     case 'online':
       return { ...state, online: data.online };
+    case 'game':
+      return { ...state, game: withDeadline(data.game, now) };
     default:
       return state;
   }
+}
+
+const COMMANDS = {
+  question: ['pregunta', 'question', 'pergunta', 'domanda', 'frage', '질문'],
+  stop: ['stop']
+};
+
+/** «/pregunta» o «/stop» (en cualquiera de los idiomas) → 'question' | 'stop'; si no, null. */
+export function parseCommand(text) {
+  const name = /^\/(\S+)$/u.exec(text.trim())?.[1].normalize('NFC').toLocaleLowerCase();
+  return Object.keys(COMMANDS).find((command) => COMMANDS[command].includes(name)) || null;
 }
 
 /** Texto en trozos: { text, word } (word = la palabra limpia, o null si es espacio o signos). */

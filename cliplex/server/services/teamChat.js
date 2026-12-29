@@ -2,6 +2,7 @@
 // desde la memoria del servidor y se guardan en Qdrant, un documento por sala con los últimos
 // MAX_MESSAGES (los antiguos se van borrando, así que el espacio ocupado no crece).
 import { createHash, randomUUID } from 'node:crypto';
+import { CONVERSATION_QUESTIONS } from '../config/conversationQuestions.js';
 import { createPayloadStore } from './payloadStore.js';
 
 export const TEAM_LANGUAGES = ['en', 'es', 'pt', 'it', 'de', 'fr', 'ko'];
@@ -19,9 +20,13 @@ const SECRET_PATTERN = /^[\w-]{20,100}$/;
 // Caracteres de control y los que invierten el sentido del texto (sirven para engañar).
 const UNSAFE = /[\p{Cc}\u061C\u200E\u200F\u2028-\u202E\u2066-\u2069]/gu;
 
+/** Texto de una sola línea sin caracteres peligrosos ('' si no es texto). */
+export function cleanLine(value) {
+  return typeof value === 'string' ? value.normalize('NFC').replace(UNSAFE, ' ').replace(/\s+/g, ' ').trim() : '';
+}
+
 export function sanitizeName(value) {
-  if (typeof value !== 'string') return null;
-  const name = value.normalize('NFC').replace(UNSAFE, ' ').replace(/\s+/g, ' ').trim();
+  const name = cleanLine(value);
   const { length } = [...name];
   return length >= MIN_NAME_LENGTH && length <= MAX_NAME_LENGTH && /[\p{L}\p{N}]/u.test(name) ? name : null;
 }
@@ -61,9 +66,11 @@ export function mergeMessages(left, right) {
 }
 
 const isVisible = (message) => !message.deleted && !message.hidden;
-const toPublic = ({ id, authorId, name, text, at, clientId }) => ({ id, authorId, name, text, at, clientId });
+const toPublic = ({ id, authorId, name, text, at, clientId, kind }) => ({ id, authorId, name, text, at, clientId, ...(kind ? { kind } : {}) });
+// Una pregunta no se repite hasta que hayan salido estas otras.
+const QUESTIONS_BEFORE_REPEAT = 7;
 
-export function createTeamChat({ store = createPayloadStore('team-chat'), now = Date.now, retryMs = RETRY_MS } = {}) {
+export function createTeamChat({ store = createPayloadStore('team-chat'), now = Date.now, retryMs = RETRY_MS, random = Math.random } = {}) {
   const rooms = new Map(TEAM_LANGUAGES.map((lang) => [lang, {
     lang, messages: [], loadedAt: -Infinity, loading: null, listeners: new Set(), saving: null, dirty: false, retryTimer: null
   }]));
@@ -114,8 +121,11 @@ export function createTeamChat({ store = createPayloadStore('team-chat'), now = 
     if (!isVisible(message)) emit(room, 'removed', { id: message.id });
   }
 
-  return {
+  const api = {
     hasRoom: (lang) => rooms.has(lang),
+
+    /** Avisa a los conectados de algo que no es un mensaje (la partida de Stop). */
+    broadcast: (lang, event, data) => emit(rooms.get(lang), event, data),
 
     async listRooms() {
       return Promise.all([...rooms.values()].map(async (room) => {
@@ -137,19 +147,31 @@ export function createTeamChat({ store = createPayloadStore('team-chat'), now = 
       };
     },
 
-    /** `clientId` lo pone la app: reenviar el mismo mensaje tras un corte de red no lo duplica. */
-    async post(lang, { authorId, name, text, clientId }) {
+    /**
+     * `clientId` lo pone la app: reenviar el mismo mensaje tras un corte de red no lo duplica.
+     * `kind`: 'question' (pregunta al azar) o 'stop' (resultado de una partida); sin él, un mensaje normal.
+     */
+    async post(lang, { authorId, name, text, clientId, kind }) {
       const room = rooms.get(lang);
       await load(room);
       const repeated = room.messages.find((message) => message.authorId === authorId && message.clientId === clientId);
       if (repeated) return toPublic(repeated);
       // Siempre después del último, aunque el reloj retroceda.
       const at = Math.max(now(), (room.messages.at(-1)?.at || 0) + 1);
-      const message = { id: randomUUID(), authorId, name, text, at, clientId };
+      const message = { id: randomUUID(), authorId, name, text, at, clientId, ...(kind ? { kind } : {}) };
       room.messages = [...room.messages, message].slice(-MAX_MESSAGES);
       save(room);
       emit(room, 'message', toPublic(message));
       return toPublic(message);
+    },
+
+    /** Publica en el grupo una pregunta al azar en su idioma, evitando las últimas que salieron. */
+    async ask(lang, { authorId, name, clientId }) {
+      const room = rooms.get(lang);
+      await load(room);
+      const recent = room.messages.filter((message) => message.kind === 'question').slice(-QUESTIONS_BEFORE_REPEAT).map((message) => message.text);
+      const options = CONVERSATION_QUESTIONS[lang].filter((question) => !recent.includes(question));
+      return api.post(lang, { authorId, name, clientId, kind: 'question', text: options[Math.floor(random() * options.length)] });
     },
 
     /** Borra un mensaje: solo su autor o el administrador. Devuelve null si no existe. */
@@ -183,4 +205,5 @@ export function createTeamChat({ store = createPayloadStore('team-chat'), now = 
       await Promise.all([...rooms.values()].map((room) => room.saving));
     }
   };
+  return api;
 }

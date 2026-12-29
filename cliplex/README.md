@@ -307,6 +307,10 @@ The **Team** mode in the header has one public group per learning language. It n
 - **Limits:** 15 messages per minute and 10 reports per hour per IP, 500 characters per message, 200 simultaneous connections (10 per IP).
 - **Isolation:** the frontend is a separate chunk inside an error boundary, and `TEAM_CHAT_ENABLED=0` turns the API off.
 
+**Conversation questions.** The *Pregunta al azar* button (or `/pregunta`, `/question`, `/pergunta`, `/domanda`, `/frage`, `/질문`) posts a random question in the group's language, avoiding the last 7 asked. There are 10 per language in `server/config/conversationQuestions.js`.
+
+**Stop.** The *Jugar Stop* button (or `/stop`) opens a game for the group, one at a time, for 2 to 12 players. Whoever creates it chooses the categories (from the list, their own, or random), the rounds and the time. The server picks the letter, keeps the time and scores: 10 points for a unique answer, 5 if repeated, 0 if empty, with another letter or rejected by more than half of the other players. Nobody receives the others' answers until the round ends. Rules, letters and categories are in `shared/stopGame.js`, and the game in `server/services/teamGame.js`. Games live in memory: a server restart ends them. The final ranking is posted in the chat.
+
 It assumes a single server instance: live messages are not shared between instances. There are no push notifications.
 
 ## Pronunciation audio

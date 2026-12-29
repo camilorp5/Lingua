@@ -1,7 +1,7 @@
 import { API_BASE_URL } from '../config/api.js';
 
 const roomUrl = (lang) => `${API_BASE_URL}/api/team/rooms/${encodeURIComponent(lang)}`;
-const STREAM_EVENTS = ['snapshot', 'message', 'removed', 'online'];
+const STREAM_EVENTS = ['snapshot', 'message', 'removed', 'online', 'game'];
 
 async function post(url, body) {
   const res = await fetch(url, {
@@ -10,7 +10,7 @@ async function post(url, body) {
     body: JSON.stringify(body)
   });
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw Object.assign(new Error(data?.error || `Error HTTP ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data?.error || `Error HTTP ${res.status}`), { status: res.status, code: data?.code });
   return data;
 }
 
@@ -34,5 +34,9 @@ export function openTeamStream(lang, { onEvent, onError }) {
 }
 
 export const sendTeamMessage = async (lang, message) => (await post(`${roomUrl(lang)}/messages`, message)).message;
+/** Pide una pregunta al azar para el grupo: { secret, name, clientId }. */
+export const askTeamQuestion = async (lang, who) => (await post(`${roomUrl(lang)}/question`, who)).message;
+/** Acción de la partida de Stop (ver teamGame.js). Devuelve { authorId, game }. */
+export const sendGameAction = (lang, action, body) => post(`${roomUrl(lang)}/game/${action}`, body);
 export const deleteTeamMessage = (lang, id, secret) => post(`${roomUrl(lang)}/messages/${encodeURIComponent(id)}/delete`, { secret });
 export const reportTeamMessage = (lang, id, secret) => post(`${roomUrl(lang)}/messages/${encodeURIComponent(id)}/report`, { secret });
