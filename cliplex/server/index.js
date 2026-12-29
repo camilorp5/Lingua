@@ -69,6 +69,7 @@ import {
 } from './cache/cacheStore.js';
 import { createRateLimiter, getClientKey, sendRateLimited } from './security/rateLimit.js';
 import { isAcceptableWord } from './security/validation.js';
+import { createTeamRouter } from './services/teamRoutes.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -656,6 +657,9 @@ app.post('/api/clips/banned', async (req, res) => {
     return res.status(503).json({ error: 'No se pudo guardar la lista de videos prohibidos' });
   }
 });
+
+// Lingua Team (chat por idiomas): todo está en teamRoutes.js y teamChat.js.
+app.use('/api/team', createTeamRouter({ isAdmin: isAdminRequest }));
 
 // Limpia la caché de búsquedas de una palabra en este servidor (la usa `npm run warm-cache -- --refresh`).
 // Desactivado salvo que exista ADMIN_TOKEN; se exige `Authorization: Bearer <ADMIN_TOKEN>`.

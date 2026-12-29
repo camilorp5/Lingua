@@ -296,6 +296,19 @@ Results are cached in `clip-cache.json` (`flashcards` namespace). When the model
 - **Tables.** Groq builds each table once (`openai/gpt-oss-120b` first) and it is stored for everyone in Qdrant (`…-conjugations`). `verbs.js` checks it before saving: number of persons, fixed auxiliaries, characters, and that every example sentence contains the form. A table with errors is requested once more. These checks cannot catch every wrong form.
 - **Review.** Each verb + tense pair is reviewed after 1, 3, 7, 16 and 35 days; a mistake sends it back to the start. New pairs are multiple choice; after that the form has to be typed. Progress is stored in the browser.
 
+## Lingua Team (chat)
+
+The **Team** mode in the header has one public group per learning language. It needs no extra service or dependency:
+
+- **Live messages:** the server sends them over Server-Sent Events (`GET /api/team/rooms/:lang/stream`), a normal HTTP connection that stays open. The app closes it in the background and reconnects by itself, receiving the history again.
+- **Storage:** Qdrant collection `<QDRANT_COLLECTION>-team-chat`, one document per group with its last 200 messages. Older ones are dropped, so it does not grow.
+- **Identity:** there are no accounts. Each device creates a random secret (`clipLex_team` in localStorage, included in the backup) and the server only publishes an ID derived from it. Nicknames are not unique, so each author also shows a short tag.
+- **Moderation:** users can delete their own messages, block people on their device and report messages; three different reporters hide a message. The administrator can delete any message: `curl -X POST -H "Authorization: Bearer <ADMIN_TOKEN>" <api>/api/team/rooms/<lang>/messages/<id>/delete` (IDs are in `GET .../stream` and in the report logs).
+- **Limits:** 15 messages per minute and 10 reports per hour per IP, 500 characters per message, 200 simultaneous connections (10 per IP).
+- **Isolation:** the frontend is a separate chunk inside an error boundary, and `TEAM_CHAT_ENABLED=0` turns the API off.
+
+It assumes a single server instance: live messages are not shared between instances. There are no push notifications.
+
 ## Pronunciation audio
 
 Put one recording per word in `server/audio/pronunciations/<lang>/`, named after the word (`pt/saudade.mp3`, `pt/bom dia.mp3`). Supported formats: mp3, m4a, aac, ogg, oga, opus, wav and webm. When the learner taps a word's 🔊 button, the app plays that file. If there is no file, it uses the browser's speech synthesis. Full sentences always use speech synthesis. Naming rules are in [`server/audio/pronunciations/README.md`](server/audio/pronunciations/README.md).

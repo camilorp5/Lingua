@@ -11,6 +11,7 @@ import VaultView from './components/vault/VaultView.jsx';
 import WordVideosView from './components/vault/WordVideosView.jsx';
 import EvaluationView from './components/evaluation/EvaluationView.jsx';
 import MusicView from './components/music/MusicView.jsx';
+import TeamBoundary from './components/team/TeamBoundary.jsx';
 import useMusicLibrary from './hooks/useMusicLibrary.js';
 import { UI_TRANSLATIONS } from './config/translations.js';
 import { LANGUAGES } from './config/languages.js';
@@ -574,7 +575,8 @@ export default function App() {
           onOpenProgress={() => handleSelectTab('profile')}
         />
         <main className="flex-1 min-h-0 relative overflow-hidden flex flex-col bg-slate-950">
-          {notice && notice !== dismissedNotice && (
+          {/* Los avisos de los videos no tapan el chat. */}
+          {notice && notice !== dismissedNotice && !(activeTab === 'immersion' && appMode === 'team') && (
             <div role="alert" className="absolute top-2 left-2 right-2 z-40 flex items-start gap-2 rounded-xl bg-rose-950/90 p-2 text-[11px] text-rose-200">
               <p className="flex-1">{notice}</p>
               <button type="button" onClick={() => setDismissedNotice(notice)} aria-label={t('Cerrar aviso')} className="shrink-0 px-1 font-bold text-rose-300">✕</button>
@@ -596,6 +598,14 @@ export default function App() {
               onAddSong={(song) => musicLibrary.addSong(targetLang, song)}
               onRemoveSong={(videoId) => musicLibrary.removeSong(targetLang, videoId)}
               onSelectWord={(selection) => setSelectedWordModal({ ...selection, targetLang })}
+            />
+          )}
+          {activeTab === 'immersion' && appMode === 'team' && (
+            <TeamBoundary
+              targetLang={targetLang}
+              onPlayWord={(word, language) => playWordAudio(word, language)}
+              onSaveWord={(word, language) => addWordToVault({ word, phonetic: '', dictionaryMeaning: {} }, language)}
+              isWordInVault={isWordInVault}
             />
           )}
           {activeTab === 'immersion' && appMode === 'videos' && feedLoadProgress && feedLoadProgress.total > 1 && (

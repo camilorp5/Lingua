@@ -7,7 +7,7 @@ import { LANGUAGES, UI_LANGUAGES } from '../config/languages.js';
 const STORAGE_KEY = 'clipLex_last_session';
 const TARGET_CODES = LANGUAGES.map(({ code }) => code);
 const UI_CODES = UI_LANGUAGES.map(({ code }) => code);
-const APP_MODES = ['videos', 'music'];
+const APP_MODES = ['videos', 'music', 'team'];
 // appMode: Lingua Videos (feed de clips) o Lingua Music (canciones con letra).
 const DEFAULTS = { targetLang: 'en', uiLang: 'es', hideTranslation: false, appMode: 'videos' };
 
