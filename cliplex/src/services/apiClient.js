@@ -161,6 +161,11 @@ export async function prefetchWordClips({ words, targetLang, profileId }) {
   return { missing };
 }
 
+/** Clips de una palabra si ya están en la caché de sesión, o null (no hace ninguna petición). */
+export function peekWordClips({ word, targetLang, profileId }) {
+  return readCachedClips(getClipCacheKey({ word, targetLang, profileId }));
+}
+
 /**
  * Pide al servidor que siga buscando videos para las palabras a las que les faltan. No espera a que
  * termine: devuelve cuántos tiene ya cada una, y las que han ganado videos salen de la caché de la

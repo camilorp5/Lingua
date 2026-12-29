@@ -1,7 +1,7 @@
 // Orden del feed y retos de aprendizaje activo. Funciones puras (sin React), probadas con
 // `node --test` (server/tests/feedMix.test.js).
 import { getCardContent, getWordKey } from './flashcards.js';
-import { splitBySeen } from './recentlyWatched.js';
+import { groupByNovelty } from './recentlyWatched.js';
 import { hideWordInText } from './games/hideWord.js';
 import { sentenceWords } from './challengeAnswers.js';
 import { cleanTranscriptText } from '../../shared/transcriptText.js';
@@ -28,20 +28,21 @@ function keywordOf(clip) {
  * ya aparecen todas, en vez de ver 15 clips de una antes de pasar a la siguiente.
  * Dentro de cada palabra se respeta el orden recibido. Evita, si puede, que la última palabra
  * de una ronda sea la primera de la siguiente.
- * Con `seenAt` (clave → fecha) y `getKey`, los clips vistos recientemente quedan al final.
+ * Con `history` (videos vistos) y `getKey`, los vistos hace poco quedan al final y en cada ronda
+ * salen antes las palabras a las que les quedan videos sin ver.
  */
-export function interleaveByWord(clips, { statuses = {}, random = Math.random, seenAt, getKey } = {}) {
-  // Los vistos recientemente van al final de la cola (intercalados igual, del más antiguo al
-  // más reciente), para dar variedad sin descartarlos.
-  if (seenAt && getKey) {
-    const { fresh, seen } = splitBySeen(clips, seenAt, getKey);
-    if (seen.length) {
-      return [
-        ...interleaveByWord(fresh, { statuses, random }),
-        ...interleaveByWord(seen, { statuses, random })
-      ];
-    }
+export function interleaveByWord(clips, { statuses = {}, random = Math.random, history, getKey, now } = {}) {
+  // Primero lo no visto (y lo que ya descansó), luego lo que está descansando y al final lo recién
+  // visto; cada grupo, intercalado igual. No se descarta nada.
+  if (history && getKey) {
+    const isNew = (clip) => !history[getKey(clip)];
+    const { ready, resting, recent } = groupByNovelty(clips, history, getKey, now);
+    return [ready, resting, recent].flatMap((group) => mixRounds(group, { statuses, random, isNew }));
   }
+  return mixRounds(clips, { statuses, random });
+}
+
+function mixRounds(clips, { statuses, random, isNew }) {
   const groups = new Map();
   clips.forEach((clip) => {
     const key = keywordOf(clip);
@@ -52,6 +53,7 @@ export function interleaveByWord(clips, { statuses = {}, random = Math.random, s
   let lastKey = null;
   while (groups.size) {
     let order = shuffle([...groups.keys()], random);
+    if (isNew) order = [...order.filter((key) => isNew(groups.get(key)[0])), ...order.filter((key) => !isNew(groups.get(key)[0]))];
     if (order.length > 1 && order[0] === lastKey) order = [...order.slice(1), order[0]];
     for (const key of order) {
       const queue = groups.get(key);

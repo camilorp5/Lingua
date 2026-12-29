@@ -29,8 +29,8 @@ import { bringWordCloser, interleaveByWord } from './utils/feedMix.js';
 import useDailyProgress from './hooks/useDailyProgress.js';
 import useRecentlyWatched from './hooks/useRecentlyWatched.js';
 import { getReelClipKey } from './utils/reelClipKey.js';
-import { moveSeenToEnd } from './utils/recentlyWatched.js';
-import { blockClip, fetchWordClips, importVideo, prefetchWordClips, reportClipSubtitles } from './services/apiClient.js';
+import { getNoveltyRank, orderByNovelty } from './utils/recentlyWatched.js';
+import { blockClip, fetchWordClips, importVideo, peekWordClips, prefetchWordClips, reportClipSubtitles } from './services/apiClient.js';
 import { playLocalPronunciation, preloadPronunciations, stopPronunciation } from './services/pronunciationAudio.js';
 
 const EMPTY_VAULT = [];
@@ -108,13 +108,13 @@ export default function App() {
   const availableLanguages = LANGUAGES.filter(
     (language) => profileSettings.learningLanguages.includes(language.code)
   );
-  // Videos vistos en los últimos días: no se descartan, pero pasan al final de la cola.
-  const { getSeenAt, recordWatched } = useRecentlyWatched(activeProfileId);
+  // Videos ya vistos: no se descartan, pero salen antes los menos vistos.
+  const { getWatchHistory, recordWatched } = useRecentlyWatched(activeProfileId);
   const { wordList, setWordList, isLoading, error: clipsError, loadWordClips } = useWordClips(
     targetLang,
     uiLang,
     activeProfileId,
-    getSeenAt
+    getWatchHistory
   );
   const {
     vaults,
@@ -154,8 +154,7 @@ export default function App() {
   const recordClipWatched = progress.recordClipWatched;
   const handleClipWatched = useCallback((clipKey) => {
     recordClipWatched(clipKey, targetLang);
-    recordWatched(clipKey);
-  }, [recordClipWatched, recordWatched, targetLang]);
+  }, [recordClipWatched, targetLang]);
 
   const resetDeck = () => {
     setActiveWordIndex(0);
@@ -280,10 +279,10 @@ export default function App() {
     const wordEntry = vocabulary.find((item) => item.word.toLowerCase() === word.toLowerCase());
     const status = statusesByLanguageRef.current[language]?.[word.toLocaleLowerCase()];
     // Amarillas: menos clips. Rojas: todos, y colocados antes (interleaveByWord: dos por ronda).
-    // Antes de recortar (amarillas), los no vistos primero: así el recorte se queda con variedad.
-    const wordClips = limitClipsForStatus(moveSeenToEnd(clips
+    // Antes de recortar (amarillas), los menos vistos primero: así el recorte va cambiando.
+    const wordClips = limitClipsForStatus(orderByNovelty(clips
       .filter((clip) => !isVideoBlocked(clip.videoId))
-      .map((clip) => ({ ...clip, keyword: word, feedLang: language, vocabularyWord: wordEntry })), getSeenAt(), getReelClipKey), status);
+      .map((clip) => ({ ...clip, keyword: word, feedLang: language, vocabularyWord: wordEntry })), getWatchHistory(), getReelClipKey), status);
 
     setMixedClips((current) => {
       const prefixEnd = Math.min(activeFeedIndexRef.current + 1, current.length);
@@ -295,11 +294,11 @@ export default function App() {
       // palabra: un clip de cada palabra por ronda (dos de las rojas).
       const statuses = statusesByLanguageRef.current[language] || {};
       return [...visibleClips, ...interleaveByWord([...current.slice(prefixEnd), ...newClips], {
-        statuses, seenAt: getSeenAt(), getKey: getReelClipKey
+        statuses, history: getWatchHistory(), getKey: getReelClipKey
       })];
     });
     return wordClips.length;
-  }, [activeProfileId, getSeenAt, isVideoBlocked, uiLang, vaults]);
+  }, [activeProfileId, getWatchHistory, isVideoBlocked, uiLang, vaults]);
 
   // Carga las siguientes `count` palabras de la cola, de una en una (nunca varias en paralelo).
   // `background`: sigue cargando sin bloquear la bóveda ni mostrar «Buscando…».
@@ -367,10 +366,20 @@ export default function App() {
     if (queue.words.length) {
       try {
         const { missing } = await prefetchWordClips({ words: queue.words, targetLang: queue.language, profileId: activeProfileId });
-        if (feedQueueRef.current === queue && missing.length) {
+        if (feedQueueRef.current === queue) {
           const slow = new Set(missing.map((word) => word.toLocaleLowerCase()));
-          const isSlow = (word) => slow.has(word.toLocaleLowerCase());
-          queue.words = [...queue.words.filter((word) => !isSlow(word)), ...queue.words.filter(isSlow)];
+          const history = getWatchHistory();
+          // El primer video al abrir la app es de una palabra a la que le quedan videos sin ver.
+          // Las elegidas a mano en la bóveda conservan su sitio.
+          const rankOf = (word) => {
+            if (slow.has(word.toLocaleLowerCase())) return 3;
+            const clips = queue.chosen?.has(word)
+              ? null
+              : peekWordClips({ word, targetLang: queue.language, profileId: activeProfileId });
+            return clips ? getNoveltyRank(clips.filter((clip) => !isVideoBlocked(clip.videoId)), history, getReelClipKey) : 0;
+          };
+          const ranks = new Map(queue.words.map((word) => [word, rankOf(word)]));
+          queue.words = [...queue.words].sort((left, right) => ranks.get(left) - ranks.get(right));
         }
       } catch (error) {
         // Sin el lote se cargan de una en una, como antes.
@@ -379,7 +388,7 @@ export default function App() {
     }
     await loadMoreFeedWords(FEED_INITIAL_WORDS);
     await loadMoreFeedWords(Infinity, { background: true });
-  }, [activeProfileId, loadMoreFeedWords]);
+  }, [activeProfileId, getWatchHistory, isVideoBlocked, loadMoreFeedWords]);
 
   // Añade palabras al feed: las elegidas en la bóveda van primero; las demás quedan en cola
   // y se cargan conforme el usuario hace scroll.
@@ -398,6 +407,7 @@ export default function App() {
     // Orden aleatorio de palabras: cada sesión empieza con una mezcla distinta.
     // Rojas primero y amarillas al final (las palabras sin evaluar quedan como antes).
     const statuses = statusesByLanguageRef.current[language];
+    if (activateFeed) queue.chosen = new Set(words);
     queue.words = activateFeed
       ? [...sortByFeedPriority(shuffleClips(words), statuses), ...pending]
       : sortByFeedPriority([...pending, ...shuffleClips(words)], statuses);
@@ -501,11 +511,11 @@ export default function App() {
     // Se vuelve a intercalar por palabras (no un barajado libre, que juntaba clips de la misma).
     setMixedClips((current) => (current.length > 1
       ? interleaveByWord(shuffleClips(current), {
-        statuses: statusesByLanguageRef.current[targetLang] || {}, seenAt: getSeenAt(), getKey: getReelClipKey
+        statuses: statusesByLanguageRef.current[targetLang] || {}, history: getWatchHistory(), getKey: getReelClipKey
       })
       : current));
     setWordList((current) => current.map((item) => (
-      item.clips?.length > 1 ? { ...item, clips: moveSeenToEnd(shuffleClips(item.clips), getSeenAt(), getReelClipKey) } : item
+      item.clips?.length > 1 ? { ...item, clips: orderByNovelty(shuffleClips(item.clips), getWatchHistory(), getReelClipKey) } : item
     )));
   }
 
@@ -628,6 +638,7 @@ export default function App() {
               wordStatuses={wordStatuses}
               wordLevels={evaluation.levelsByLanguage[vaultLanguage]}
               onClipWatched={handleClipWatched}
+              onClipShown={recordWatched}
               onGoToVault={() => setActiveTab('vault')}
             />
           )}
@@ -686,7 +697,7 @@ export default function App() {
               uiLang={uiLang}
               activeProfileId={activeProfileId}
               isVideoBlocked={isVideoBlocked}
-              getSeenAt={getSeenAt}
+              getWatchHistory={getWatchHistory}
               onClose={() => setVaultVideosWord(null)}
               hideTranslation={hideTranslation}
               hideKeyword={learningSettings.hideKeyword}
@@ -694,6 +705,7 @@ export default function App() {
               onRemoveClip={handleRemoveClip}
               onReportSubtitles={handleReportSubtitles}
               onClipWatched={handleClipWatched}
+              onClipShown={recordWatched}
             />
           )}
           {activeTab === 'evaluate' && (

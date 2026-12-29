@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { markWatched, pruneWatched } from '../utils/recentlyWatched.js';
 
-// { [perfil]: { [clave del clip]: marca de tiempo } } — solo en este dispositivo.
+// { [perfil]: { [clave del clip]: { views, at } } } — solo en este dispositivo.
 const STORAGE_KEY = 'clipLex_recent_watches';
 
 function readStore() {
@@ -16,7 +16,7 @@ function readStore() {
 }
 
 /**
- * Recuerda qué videos vio el usuario en los últimos días, para mandarlos al final del feed.
+ * Recuerda cuántas veces y cuándo vio el usuario cada video, para que salgan antes los menos vistos.
  * Se guarda en una ref (no en estado): solo se consulta al ordenar, no hace falta re-renderizar.
  */
 export default function useRecentlyWatched(profileId) {
@@ -32,8 +32,8 @@ export default function useRecentlyWatched(profileId) {
     return storeRef.current;
   }, []);
 
-  /** Mapa clave → fecha de los vistos recientemente por el perfil activo. */
-  const getSeenAt = useCallback(() => getStore()[profileRef.current] || {}, [getStore]);
+  /** Videos vistos por el perfil activo: clave → { views, at }. */
+  const getWatchHistory = useCallback(() => getStore()[profileRef.current] || {}, [getStore]);
 
   const recordWatched = useCallback((clipKey) => {
     const profile = profileRef.current;
@@ -47,5 +47,5 @@ export default function useRecentlyWatched(profileId) {
     }
   }, [getStore]);
 
-  return { getSeenAt, recordWatched };
+  return { getWatchHistory, recordWatched };
 }

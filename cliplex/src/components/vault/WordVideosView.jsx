@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import ReelsFeed from '../reels/ReelsFeed.jsx';
 import { fetchWordClips } from '../../services/apiClient.js';
 import { getReelClipKey } from '../../utils/reelClipKey.js';
-import { moveSeenToEnd } from '../../utils/recentlyWatched.js';
+import { orderByNovelty } from '../../utils/recentlyWatched.js';
 import { t } from '../../i18n/index.js';
 
 /**
@@ -16,7 +16,7 @@ export default function WordVideosView({
   uiLang,
   activeProfileId,
   isVideoBlocked,
-  getSeenAt,
+  getWatchHistory,
   onClose,
   ...feedProps
 }) {
@@ -31,15 +31,15 @@ export default function WordVideosView({
       word, targetLang, uiLang, profileId: activeProfileId, signal: controller.signal, origin: 'boveda-palabra'
     }).then((result) => {
       const playable = result.filter((clip) => /^[\w-]{11}$/.test(clip.videoId || ''));
-      // Los ya vistos van al final, pero siguen estando todos.
-      setClips(moveSeenToEnd(playable, getSeenAt(), getReelClipKey));
+      // Los menos vistos primero, pero siguen estando todos.
+      setClips(orderByNovelty(playable, getWatchHistory(), getReelClipKey));
     }).catch((requestError) => {
       if (requestError.name === 'AbortError') return;
       setError(requestError.message);
       setClips([]);
     });
     return () => controller.abort();
-  }, [activeProfileId, attempt, getSeenAt, targetLang, uiLang, word]);
+  }, [activeProfileId, attempt, getWatchHistory, targetLang, uiLang, word]);
 
   const visibleClips = useMemo(
     () => (clips || []).filter((clip) => !isVideoBlocked(clip.videoId)),

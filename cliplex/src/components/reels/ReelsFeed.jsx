@@ -14,6 +14,8 @@ const PLAYER_MOUNT_DELAY_MS = 200;
 const RENDER_WINDOW = 2;
 // Cuando quedan estos clips o menos por delante, se piden más palabras.
 const NEAR_END_THRESHOLD = 3;
+// Tiempo en pantalla para dar un video por mostrado (al deslizar rápido no cuenta).
+const CLIP_SHOWN_MS = 1000;
 
 export default function ReelsFeed({
   word,
@@ -45,6 +47,8 @@ export default function ReelsFeed({
   // Colores de la evaluación semanal (las palabras verdes van en nivel difícil).
   wordStatuses,
   onClipWatched,
+  // El video estuvo un momento en pantalla, aunque no llegara a reproducirse.
+  onClipShown,
   onGoToVault,
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
@@ -87,6 +91,14 @@ export default function ReelsFeed({
     const timer = setTimeout(() => setPlayerIndex(activeIndex), PLAYER_MOUNT_DELAY_MS);
     return () => clearTimeout(timer);
   }, [activeIndex]);
+
+  // Pasar de largo un video conocido también cuenta para ordenar: si no, volvería a salir el primero.
+  const activeClipKey = getReelClipKey(items[activeIndex]?.clip);
+  useEffect(() => {
+    if (!activeClipKey) return undefined;
+    const timer = setTimeout(() => onClipShown?.(activeClipKey), CLIP_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [activeClipKey, onClipShown]);
 
   // Más clips conforme el usuario se acerca al final del feed.
   useEffect(() => {
